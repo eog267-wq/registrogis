@@ -1,0 +1,2599 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>GeoMedidor — Relevamiento GPS y Toma de Lecturas</title>
+  
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+  
+  <!-- Leaflet.js CSS & JS para el mapa interactivo -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+  <!-- SheetJS (xlsx) para lectura y exportación nativa de Excel (.xlsx / .xls) -->
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+          },
+          colors: {
+            brand: {
+              50: '#eff6ff',
+              100: '#dbeafe',
+              500: '#2563eb',
+              600: '#1d4ed8',
+              700: '#1e40af',
+              900: '#1e3a8a',
+            }
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #f1f5f9;
+      -webkit-tap-highlight-color: transparent;
+      overscroll-behavior-y: contain;
+    }
+    /* Altura adaptable del contenedor del mapa en móvil */
+    #map-container {
+      height: calc(100vh - 295px);
+      min-height: 360px;
+      width: 100%;
+      z-index: 10;
+    }
+    /* Animación suave de aparición inferior para modales */
+    @keyframes slideUp {
+      from { transform: translateY(100%); opacity: 0; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+    .animate-slide-up {
+      animation: slideUp 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    /* Ocultar barras de desplazamiento en filtros horizontales */
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+    /* Soporte safe-area para barras inferiores en iOS/Android */
+    .pb-safe {
+      padding-bottom: max(0.65rem, env(safe-area-inset-bottom));
+    }
+  </style>
+</head>
+<body class="text-slate-900 antialiased pb-28">
+
+  <!-- Contenedor de notificaciones flotantes tipo Toast -->
+  <div id="toast-container" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md pointer-events-none flex flex-col gap-2"></div>
+
+  <!-- HEADER SUPERIOR COMPACTO PARA CELULAR -->
+  <header class="bg-slate-900 text-white sticky top-0 z-30 shadow-lg">
+    <div class="max-w-3xl mx-auto px-3.5 py-2.5">
+      <div class="flex items-center justify-between gap-2 mb-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <div class="bg-amber-400 text-slate-950 p-1.5 rounded-xl shadow shrink-0">
+            <i data-lucide="smartphone" class="w-5 h-5"></i>
+          </div>
+          <div class="min-w-0">
+            <h1 class="text-base font-extrabold tracking-tight leading-none truncate">GeoMedidor Móvil</h1>
+            <!-- Indicador de GPS en tiempo real del teléfono -->
+            <button type="button" onclick="retryGpsFromHeader()" class="flex items-center gap-1.5 mt-1 text-left group">
+              <span id="live-gps-dot" class="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0"></span>
+              <span id="live-gps-text" class="text-[11px] text-slate-300 group-hover:text-white font-semibold truncate underline decoration-dotted">Tocar para activar GPS...</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button type="button" id="btn-wakelock" onclick="toggleWakeLock()" class="bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-bold px-2.5 py-2 rounded-xl border border-slate-700 flex items-center gap-1 transition">
+            <i data-lucide="sun" class="w-3.5 h-3.5 text-amber-400"></i>
+            <span id="wakelock-label">Pantalla</span>
+          </button>
+          <button type="button" onclick="openToolsModal()" class="bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-extrabold px-2.5 py-2 rounded-xl shadow flex items-center gap-1 transition">
+            <i data-lucide="folder-sync" class="w-3.5 h-3.5"></i>
+            <span>Datos</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Selector de Ruta Activa -->
+      <div class="flex items-center gap-1.5">
+        <select id="route-selector" onchange="handleRouteChange(this.value)" class="flex-1 min-w-0 bg-slate-800 border border-slate-700 text-white text-xs sm:text-sm font-bold rounded-xl px-3 py-2 focus:outline-none focus:border-amber-400 truncate"></select>
+        <button type="button" onclick="openNewRouteModal()" title="Importar Excel / Nueva Ruta" class="bg-brand-600 hover:bg-brand-500 text-white p-2 rounded-xl shrink-0 transition">
+          <i data-lucide="folder-plus" class="w-4 h-4"></i>
+        </button>
+        <button type="button" onclick="confirmDeleteRoute()" title="Eliminar ruta actual" class="bg-slate-800 hover:bg-red-600 text-slate-300 hover:text-white p-2 rounded-xl border border-slate-700 shrink-0 transition">
+          <i data-lucide="trash-2" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- CONTENIDO PRINCIPAL -->
+  <main class="max-w-3xl mx-auto px-3.5 pt-3 space-y-3">
+
+    <!-- TARJETA DE CUENTA REGRESIVA DE MEDIDORES -->
+    <section class="bg-gradient-to-br from-slate-900 via-slate-800 to-brand-900 text-white rounded-3xl p-4 shadow-md border border-slate-700/80">
+      <div class="flex items-center justify-between gap-3">
+        <div>
+          <span class="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">Cuenta Regresiva de Ruta</span>
+          <div class="flex items-baseline gap-2 mt-0.5">
+            <span id="countdown-remaining" class="text-4xl font-black tracking-tight text-white">0</span>
+            <span class="text-xs font-bold text-slate-300">pendientes <span id="countdown-total-label" class="text-slate-400 font-semibold">de 0 medidores</span></span>
+          </div>
+        </div>
+        <div class="text-right bg-white/10 backdrop-blur-xs px-3.5 py-2 rounded-2xl border border-white/10">
+          <div id="progress-percent" class="text-xl font-black text-emerald-400 leading-none">0%</div>
+          <div class="text-[11px] text-slate-300 font-semibold mt-1"><span id="completed-count">0</span> relevados</div>
+        </div>
+      </div>
+
+      <!-- Barra de Progreso -->
+      <div class="mt-3 w-full h-2.5 bg-slate-950/70 rounded-full overflow-hidden p-0.5">
+        <div id="progress-bar" class="h-full bg-gradient-to-r from-amber-400 to-emerald-400 rounded-full transition-all duration-300" style="width: 0%"></div>
+      </div>
+    </section>
+
+    <!-- VISTA 1: LISTA DE MEDIDORES DE LA RUTA -->
+    <div id="view-list" class="space-y-3">
+      <!-- Buscador y Filtros -->
+      <div class="bg-white rounded-2xl p-2.5 border border-slate-200 shadow-xs space-y-2">
+        <div class="relative">
+          <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+          <input type="text" id="search-input" oninput="renderMetersList()" placeholder="Buscar medidor, cliente, razón social o domicilio..." class="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-brand-500 rounded-xl pl-9 pr-8 py-2 text-xs sm:text-sm font-semibold text-slate-900 focus:outline-none" />
+          <button type="button" id="clear-search-btn" onclick="clearSearch()" class="hidden absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
+
+        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          <button type="button" id="filter-pending" onclick="setFilter('pending')" class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-amber-500 text-white shadow-sm transition whitespace-nowrap">
+            Pendientes (<span id="badge-pending">0</span>)
+          </button>
+          <button type="button" id="filter-completed" onclick="setFilter('completed')" class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 transition whitespace-nowrap">
+            Relevados (<span id="badge-completed">0</span>)
+          </button>
+          <button type="button" id="filter-all" onclick="setFilter('all')" class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 transition whitespace-nowrap">
+            Todos (<span id="badge-all">0</span>)
+          </button>
+        </div>
+      </div>
+
+      <!-- Listado de Tarjetas -->
+      <div id="meters-list-container" class="space-y-2.5"></div>
+    </div>
+
+    <!-- VISTA 2: MAPA INTERACTIVO GPS -->
+    <div id="view-map" class="hidden space-y-2.5">
+      <div class="bg-white rounded-2xl p-3 border border-slate-200 shadow-xs space-y-2.5">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <span id="map-points-summary" class="text-xs font-bold text-slate-700">0 medidor(es) con coordenadas GPS</span>
+          <div class="flex items-center gap-1.5">
+            <button type="button" onclick="centerMapOnMyLocation()" class="bg-brand-600 hover:bg-brand-700 text-white text-xs font-extrabold px-3 py-1.5 rounded-xl flex items-center gap-1 shadow-xs transition">
+              <i data-lucide="locate" class="w-3.5 h-3.5"></i>
+              <span>Mi GPS</span>
+            </button>
+            <button type="button" onclick="centerMapOnPoints()" class="bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold px-3 py-1.5 rounded-xl flex items-center gap-1 transition">
+              <i data-lucide="maximize-2" class="w-3.5 h-3.5"></i>
+              <span>Ver Ruta</span>
+            </button>
+          </div>
+        </div>
+        <div id="map-container" class="rounded-xl overflow-hidden border border-slate-300 relative"></div>
+      </div>
+    </div>
+
+  </main>
+
+  <!-- BARRA INFERIOR FIJA PARA USO CON EL PULGAR EN EL CELULAR -->
+  <nav class="fixed bottom-0 inset-x-0 bg-white/95 backdrop-blur-md border-t border-slate-200 z-30 shadow-[0_-4px_16px_rgba(15,23,42,0.08)] pb-safe">
+    <div class="max-w-3xl mx-auto px-2 pt-1.5 grid grid-cols-4 gap-1">
+      <button id="nav-btn-list" onclick="switchView('list')" class="flex flex-col items-center justify-center py-1.5 rounded-xl text-brand-600 bg-brand-50 font-extrabold text-[11px] transition">
+        <i data-lucide="list-checks" class="w-5 h-5 mb-0.5"></i>
+        <span>Ruta</span>
+      </button>
+      <button id="nav-btn-map" onclick="switchView('map')" class="flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-500 hover:text-slate-900 font-bold text-[11px] transition">
+        <i data-lucide="map-pin" class="w-5 h-5 mb-0.5"></i>
+        <span>Mapa GPS</span>
+      </button>
+      <button onclick="openMeterModal(null, true)" class="flex flex-col items-center justify-center py-1.5 rounded-xl text-emerald-700 hover:bg-emerald-50 font-extrabold text-[11px] transition">
+        <i data-lucide="plus-circle" class="w-5 h-5 mb-0.5 text-emerald-600"></i>
+        <span>+ Medidor</span>
+      </button>
+      <button onclick="openToolsModal()" class="flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-600 hover:bg-slate-100 font-bold text-[11px] transition">
+        <i data-lucide="share-2" class="w-5 h-5 mb-0.5 text-amber-600"></i>
+        <span>Excel / TXT</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL HUB MÓVIL: IMPORTAR EXCEL, CRUZAR GIS Y EXPORTAR / COMPARTIR    -->
+  <!-- ===================================================================== -->
+  <div id="tools-modal" class="fixed inset-0 bg-slate-950/75 backdrop-blur-xs z-40 hidden flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl shadow-2xl max-h-[90vh] flex flex-col animate-slide-up overflow-hidden">
+      <div class="px-5 py-4 bg-slate-900 text-white flex items-center justify-between shrink-0">
+        <div class="flex items-center gap-2.5">
+          <div class="bg-amber-400 text-slate-950 p-2 rounded-xl">
+            <i data-lucide="folder-sync" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <h3 class="text-base font-extrabold leading-tight">Planillas, GIS y Exportación</h3>
+            <p class="text-xs text-slate-400">Gestión de archivos desde el celular</p>
+          </div>
+        </div>
+        <button onclick="closeToolsModal()" class="p-2 bg-slate-800 hover:bg-slate-700 rounded-xl text-slate-300">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="p-5 overflow-y-auto space-y-4">
+        <!-- Sección 1: Carga y Cruce -->
+        <div class="space-y-2">
+          <h4 class="text-xs font-extrabold uppercase tracking-wider text-slate-500">1. Cargar Ruta o Cruzar GIS</h4>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button onclick="closeToolsModal(); openNewRouteModal();" class="bg-slate-900 hover:bg-slate-800 active:scale-[0.99] text-white p-3.5 rounded-2xl text-left flex items-center gap-3 shadow transition">
+              <div class="bg-amber-400 text-slate-950 p-2.5 rounded-xl shrink-0">
+                <i data-lucide="file-spreadsheet" class="w-5 h-5"></i>
+              </div>
+              <div>
+                <div class="text-sm font-extrabold">Importar Excel / CSV</div>
+                <div class="text-[11px] text-slate-300">Cargar ruta de medidores</div>
+              </div>
+            </button>
+
+            <button onclick="closeToolsModal(); openGisModal();" class="bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] text-white p-3.5 rounded-2xl text-left flex items-center gap-3 shadow transition">
+              <div class="bg-indigo-400/30 text-white p-2.5 rounded-xl shrink-0">
+                <i data-lucide="git-merge" class="w-5 h-5"></i>
+              </div>
+              <div>
+                <div class="text-sm font-extrabold">Cruzar CSV de GIS</div>
+                <div class="text-[11px] text-indigo-100">Asociar inmuebles y GPS</div>
+              </div>
+            </button>
+          </div>
+        </div>
+
+        <!-- Sección 2: Exportación y Envío desde el Celular -->
+        <div class="space-y-2 pt-2 border-t border-slate-200">
+          <h4 class="text-xs font-extrabold uppercase tracking-wider text-slate-500">2. Exportar o Compartir Relevamiento</h4>
+          
+          <button onclick="exportCurrentRouteTXT(true)" class="w-full bg-amber-500 hover:bg-amber-400 active:scale-[0.99] text-slate-950 p-3.5 rounded-2xl flex items-center justify-between shadow transition">
+            <div class="flex items-center gap-3 text-left">
+              <div class="bg-slate-950/10 p-2.5 rounded-xl shrink-0">
+                <i data-lucide="share-2" class="w-5 h-5"></i>
+              </div>
+              <div>
+                <div class="text-sm font-extrabold">Enviar / Descargar TXT (400; Suministro; GPS)</div>
+                <div class="text-[11px] font-semibold text-slate-800">Compartir por WhatsApp, Email o guardar .txt</div>
+              </div>
+            </div>
+            <i data-lucide="chevron-right" class="w-5 h-5 shrink-0"></i>
+          </button>
+
+          <div class="grid grid-cols-2 gap-2.5">
+            <button onclick="exportCurrentRouteTXT(false)" class="bg-amber-100 hover:bg-amber-200 active:scale-[0.99] text-amber-950 border border-amber-300 font-extrabold text-xs py-2.5 px-3 rounded-2xl flex items-center justify-center gap-1.5 transition">
+              <i data-lucide="download" class="w-4 h-4"></i>
+              <span>Descarga directa .TXT</span>
+            </button>
+            <button onclick="openTxtPreviewModal()" class="bg-slate-100 hover:bg-slate-200 active:scale-[0.99] text-slate-800 border border-slate-300 font-extrabold text-xs py-2.5 px-3 rounded-2xl flex items-center justify-center gap-1.5 transition">
+              <i data-lucide="copy" class="w-4 h-4"></i>
+              <span>Ver / Copiar TXT</span>
+            </button>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5 pt-1">
+            <button onclick="exportCurrentRouteExcel()" class="bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-extrabold text-xs py-3.5 px-3 rounded-2xl flex items-center justify-center gap-2 shadow transition">
+              <i data-lucide="download" class="w-4 h-4"></i>
+              <span>Excel (.xlsx)</span>
+            </button>
+            <button onclick="exportCurrentRouteCSV()" class="bg-slate-800 hover:bg-slate-700 active:scale-[0.99] text-white font-extrabold text-xs py-3.5 px-3 rounded-2xl flex items-center justify-center gap-2 shadow transition">
+              <i data-lucide="file-down" class="w-4 h-4"></i>
+              <span>Planilla CSV</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Sección 3: Respaldo Completo del Teléfono (.json) -->
+        <div class="space-y-2 pt-2 border-t border-slate-200">
+          <h4 class="text-xs font-extrabold uppercase tracking-wider text-slate-500">3. Copia de Seguridad (Cambio de Celular)</h4>
+          <div class="grid grid-cols-2 gap-2.5">
+            <button onclick="exportFullBackupJSON()" class="bg-slate-100 hover:bg-slate-200 active:scale-[0.99] text-slate-800 border border-slate-300 font-extrabold text-xs py-3 px-3 rounded-2xl flex items-center justify-center gap-1.5 transition">
+              <i data-lucide="shield-check" class="w-4 h-4 text-brand-600"></i>
+              <span>Guardar Respaldo</span>
+            </button>
+            <label class="cursor-pointer bg-slate-100 hover:bg-slate-200 active:scale-[0.99] text-slate-800 border border-slate-300 font-extrabold text-xs py-3 px-3 rounded-2xl flex items-center justify-center gap-1.5 transition">
+              <i data-lucide="rotate-ccw" class="w-4 h-4 text-amber-600"></i>
+              <span>Restaurar .JSON</span>
+              <input type="file" accept=".json" onchange="importFullBackupJSON(event)" class="hidden" />
+            </label>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL 1: REGISTRO EN CAMPO / EDICIÓN DE MEDIDOR Y CAPTURA GPS         -->
+  <!-- ===================================================================== -->
+  <div id="meter-modal" class="fixed inset-0 bg-slate-950/75 backdrop-blur-xs z-40 hidden flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl shadow-2xl max-h-[94vh] flex flex-col animate-slide-up overflow-hidden">
+      
+      <!-- Cabecera Modal -->
+      <div class="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between shrink-0">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="bg-brand-600 p-2 rounded-xl shrink-0">
+            <i data-lucide="gauge" class="w-5 h-5 text-white"></i>
+          </div>
+          <div class="min-w-0">
+            <h3 id="meter-modal-title" class="text-base font-extrabold leading-tight truncate">Registrar Medidor</h3>
+            <p id="meter-modal-subtitle" class="text-xs text-slate-400 truncate">Asociar datos y capturar ubicación GPS</p>
+          </div>
+        </div>
+        <button onclick="closeMeterModal()" class="p-2 bg-slate-800 hover:bg-slate-700 rounded-xl text-slate-300 shrink-0">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <!-- Formulario con Scroll -->
+      <form id="meter-form" onsubmit="saveMeterRecord(event, false)" class="p-4 sm:p-5 overflow-y-auto space-y-3.5 flex-1">
+        <input type="hidden" id="edit-meter-id" />
+
+        <!-- SECCIÓN DESTACADA: CAPTURA DE GPS -->
+        <div class="bg-slate-50 border-2 border-slate-200 rounded-2xl p-3 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-extrabold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+              <i data-lucide="satellite" class="w-4 h-4 text-brand-600"></i> Ubicación GPS
+            </span>
+            <span id="gps-status-badge" class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-700">
+              Sin capturar
+            </span>
+          </div>
+
+          <!-- Botones de Captura -->
+          <div class="grid grid-cols-3 gap-2">
+            <button type="button" id="btn-capture-gps" onclick="captureCurrentGPS()" class="col-span-2 bg-brand-600 hover:bg-brand-700 active:scale-[0.98] text-white font-extrabold text-sm py-3 px-3 rounded-xl shadow flex items-center justify-center gap-2 transition">
+              <i data-lucide="locate-fixed" class="w-4 h-4"></i>
+              <span>Fijar GPS Aquí</span>
+            </button>
+            <button type="button" onclick="simulateGPS()" class="bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-xs py-3 px-2 rounded-xl flex items-center justify-center gap-1 transition">
+              <i data-lucide="compass" class="w-3.5 h-3.5"></i>
+              <span>Simular</span>
+            </button>
+          </div>
+
+          <!-- Coordenadas y Precisión (editables manualmente si el navegador bloquea GPS) -->
+          <div class="grid grid-cols-3 gap-2 text-center">
+            <div class="bg-white p-2 rounded-xl border border-slate-200">
+              <div class="text-[10px] font-bold text-slate-400 uppercase">Latitud</div>
+              <input type="text" id="field-lat" placeholder="-26.5364" oninput="syncManualCoords()" class="w-full text-center text-xs font-extrabold text-slate-800 bg-transparent focus:outline-none mt-0.5" />
+            </div>
+            <div class="bg-white p-2 rounded-xl border border-slate-200">
+              <div class="text-[10px] font-bold text-slate-400 uppercase">Longitud</div>
+              <input type="text" id="field-lng" placeholder="-59.3421" oninput="syncManualCoords()" class="w-full text-center text-xs font-extrabold text-slate-800 bg-transparent focus:outline-none mt-0.5" />
+            </div>
+            <div class="bg-white p-2 rounded-xl border border-slate-200">
+              <div class="text-[10px] font-bold text-slate-400 uppercase">Precisión</div>
+              <input type="text" id="field-accuracy" placeholder="Manual" readonly class="w-full text-center text-xs font-extrabold text-emerald-700 bg-transparent focus:outline-none mt-0.5" />
+            </div>
+          </div>
+
+          <!-- Aviso de ayuda si el celular bloquea GPS por abrir archivo local -->
+          <div id="gps-help-box" class="hidden bg-amber-100 border border-amber-300 text-amber-950 rounded-xl p-2.5 text-[11px] space-y-1">
+            <div class="font-extrabold flex items-center gap-1">
+              <i data-lucide="alert-circle" class="w-3.5 h-3.5 text-amber-700 shrink-0"></i>
+              <span id="gps-help-title">El celular bloqueó el acceso al GPS</span>
+            </div>
+            <p id="gps-help-desc" class="leading-snug text-amber-900"></p>
+          </div>
+
+          <!-- Enlace Google Maps -->
+          <div id="gmaps-link-wrapper" class="hidden pt-0.5">
+            <a id="gmaps-external-link" href="#" target="_blank" rel="noopener noreferrer" class="w-full bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition">
+              <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
+              <span>Abrir en Google Maps</span>
+            </a>
+          </div>
+        </div>
+
+        <!-- LECTURA Y NOVEDADES PRIORITARIAS EN CALLE -->
+        <div class="grid grid-cols-2 gap-2.5 bg-amber-50/60 border border-amber-200 rounded-2xl p-3">
+          <div>
+            <label class="block text-xs font-extrabold text-slate-800 mb-1">Lectura Actual</label>
+            <input type="number" inputmode="decimal" step="any" id="field-reading" placeholder="Ej: 14582" class="w-full bg-white border-2 border-amber-400 focus:border-brand-600 rounded-xl px-3 py-2.5 text-base font-black text-slate-900 focus:outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-extrabold text-slate-800 mb-1">NOVEDAD1</label>
+            <select id="field-novedad1-preset" onchange="handleNovedad1Select(this.value)" class="w-full bg-white border-2 border-slate-200 focus:border-brand-500 rounded-xl px-2.5 py-2.5 text-xs font-bold text-slate-900 focus:outline-none">
+              <option value="">Sin novedad (OK)</option>
+              <option value="N1 - Medidor parado">N1 - Medidor parado</option>
+              <option value="N2 - Casa cerrada">N2 - Casa cerrada</option>
+              <option value="N3 - Sin acceso">N3 - Sin acceso</option>
+              <option value="N4 - Medidor roto">N4 - Medidor roto</option>
+              <option value="N5 - Directo">N5 - Directo</option>
+              <option value="N6 - Visor ilegible">N6 - Visor ilegible</option>
+              <option value="N7 - Sin medidor">N7 - Sin medidor</option>
+              <option value="CUSTOM">Otro código / texto...</option>
+            </select>
+            <input type="text" id="field-novedad1" placeholder="Código NOVEDAD1" class="hidden mt-1.5 w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-900" />
+          </div>
+        </div>
+
+        <!-- DATOS DEL MEDIDOR Y PLANILLA -->
+        <div class="grid grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">N° de Medidor *</label>
+            <input type="text" id="field-meter-number" required placeholder="Ej: 22185" class="w-full bg-slate-50 border-2 border-slate-200 focus:bg-white focus:border-brand-500 rounded-xl px-3 py-2 text-sm font-extrabold text-slate-900 focus:outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">Razón Social</label>
+            <input type="text" id="field-business-name" placeholder="Titular o Razón Social" class="w-full bg-slate-50 border-2 border-slate-200 focus:bg-white focus:border-brand-500 rounded-xl px-3 py-2 text-sm font-semibold text-slate-900 focus:outline-none" />
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Domicilio Suministro (Inmueble) *</label>
+          <input type="text" id="field-address" required placeholder="Barrio, Calle, Altura" class="w-full bg-slate-50 border-2 border-slate-200 focus:bg-white focus:border-brand-500 rounded-xl px-3 py-2 text-sm font-semibold text-slate-900 focus:outline-none" />
+        </div>
+
+        <div class="grid grid-cols-4 gap-2">
+          <div>
+            <label class="block text-[11px] font-bold text-slate-700 mb-1">Abonado</label>
+            <input type="text" id="field-abonado" placeholder="10" class="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-brand-500 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-900 focus:outline-none" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-700 mb-1">Cliente *</label>
+            <input type="text" id="field-client" required placeholder="529679" class="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-brand-500 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-900 focus:outline-none" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-700 mb-1">Suministro *</label>
+            <input type="text" id="field-supply-number" required placeholder="2" class="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-brand-500 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-900 focus:outline-none" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-700 mb-1">Tarifa</label>
+            <input type="text" id="field-tarifa" placeholder="111" class="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-brand-500 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-900 focus:outline-none" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">NOVEDAD2</label>
+            <input type="text" id="field-novedad2" placeholder="2da novedad (opcional)" class="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-brand-500 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 focus:outline-none" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">Observaciones en Campo</label>
+            <input type="text" id="field-notes" placeholder="Notas del relevador..." class="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-brand-500 rounded-xl px-3 py-2 text-xs font-medium text-slate-800 focus:outline-none" />
+          </div>
+        </div>
+
+        <!-- Botones de acción del formulario -->
+        <div class="pt-1 space-y-2">
+          <div class="grid grid-cols-2 gap-2">
+            <button type="submit" class="bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-extrabold text-xs sm:text-sm py-3.5 px-3 rounded-xl shadow-lg flex items-center justify-center gap-1.5 transition">
+              <i data-lucide="check-circle-2" class="w-4 h-4 shrink-0"></i>
+              <span>Guardar</span>
+            </button>
+            <button type="button" onclick="saveAndNextPending()" class="bg-brand-600 hover:bg-brand-700 active:scale-[0.98] text-white font-extrabold text-xs sm:text-sm py-3.5 px-3 rounded-xl shadow-lg flex items-center justify-center gap-1.5 transition">
+              <span>Guardar y Siguiente</span>
+              <i data-lucide="arrow-right-circle" class="w-4 h-4 shrink-0"></i>
+            </button>
+          </div>
+          <button type="button" id="btn-mark-pending" onclick="revertToPending()" class="w-full hidden bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-xs py-2.5 px-4 rounded-xl flex items-center justify-center gap-1.5 transition">
+            <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
+            <span>Volver a estado Pendiente</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL 2: IMPORTACIÓN DE EXCEL (.XLSX / .XLS), CSV O NUEVA RUTA        -->
+  <!-- ===================================================================== -->
+  <div id="new-route-modal" class="fixed inset-0 bg-slate-950/75 backdrop-blur-xs z-40 hidden flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl shadow-2xl max-h-[92vh] flex flex-col animate-slide-up overflow-hidden">
+      
+      <div class="px-5 py-4 bg-slate-900 text-white flex items-center justify-between shrink-0">
+        <div class="flex items-center gap-2.5">
+          <div class="bg-amber-400 text-slate-950 p-2 rounded-xl">
+            <i data-lucide="file-spreadsheet" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <h3 class="text-base font-extrabold leading-tight">Importar Excel / Nueva Ruta</h3>
+            <p class="text-xs text-slate-400">Soporte nativo para planillas .xlsx, .xls y .csv</p>
+          </div>
+        </div>
+        <button onclick="closeNewRouteModal()" class="p-2 bg-slate-800 hover:bg-slate-700 rounded-xl text-slate-300">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <form onsubmit="createNewRoute(event)" class="p-5 overflow-y-auto space-y-4 flex-1">
+        
+        <!-- Selector Destacado de Archivo Excel -->
+        <div class="bg-emerald-50/70 border-2 border-dashed border-emerald-400 rounded-2xl p-4 text-center space-y-2">
+          <div class="w-10 h-10 bg-emerald-600 text-white rounded-xl flex items-center justify-center mx-auto shadow">
+            <i data-lucide="upload-cloud" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <h4 class="text-sm font-extrabold text-slate-900">Subir Planilla Excel (.xlsx / .xls) o CSV</h4>
+            <p class="text-[11px] text-slate-600 mt-0.5">
+              Detecta automáticamente las columnas: <strong>Abonado, Cliente, Suministro (o Smtro.), Tarifa, Razón Social, Domicilio Suministro, Medidor, NOVEDAD1, NOVEDAD2</strong>
+            </p>
+          </div>
+          <label class="inline-flex items-center gap-2 cursor-pointer bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-xs font-extrabold px-4 py-2.5 rounded-xl shadow transition">
+            <i data-lucide="folder-open" class="w-4 h-4"></i>
+            <span>Seleccionar Archivo Excel / CSV</span>
+            <input type="file" id="route-file-input" accept=".xlsx,.xls,.csv,.txt,.json,text/csv,text/comma-separated-values,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/plain,*/*" onchange="handleFileUpload(event)" class="hidden" />
+          </label>
+          <div id="excel-import-feedback" class="hidden text-xs font-bold text-emerald-800 bg-emerald-100 px-3 py-1.5 rounded-lg"></div>
+        </div>
+
+        <!-- Opción de limpieza de caracteres DOS/ANSI antiguos -->
+        <label class="flex items-center gap-2.5 bg-slate-50 border border-slate-200 px-3.5 py-2.5 rounded-xl cursor-pointer">
+          <input type="checkbox" id="clean-legacy-chars" checked class="w-4 h-4 accent-brand-600 rounded" />
+          <span class="text-xs font-semibold text-slate-700">
+            Normalizar caracteres antiguos de sistema (ej. <code class="bg-slate-200 px-1 rounded">¦</code> → <code class="bg-slate-200 px-1 rounded">°</code>, <code class="bg-slate-200 px-1 rounded">Ð</code> → <code class="bg-slate-200 px-1 rounded">Ñ</code>)
+          </span>
+        </label>
+
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Nombre de la Ruta *</label>
+          <input type="text" id="new-route-name" required placeholder="Ej: RUTA 15 ENZO" class="w-full bg-slate-50 border-2 border-slate-200 focus:bg-white focus:border-brand-500 rounded-xl px-3.5 py-2.5 text-sm font-bold text-slate-900 focus:outline-none" />
+        </div>
+
+        <div class="border-t border-slate-200 pt-3 space-y-2">
+          <div class="flex items-center justify-between">
+            <label class="text-xs font-extrabold text-slate-800">Vista Previa / Pegado Manual</label>
+            <button type="button" onclick="fillSampleImportText()" class="text-xs font-bold text-brand-600 hover:underline">
+              + Cargar ejemplo
+            </button>
+          </div>
+          
+          <textarea 
+            id="bulk-meters-textarea" 
+            rows="4" 
+            placeholder="Al subir un Excel se cargará aquí automáticamente, o puedes pegar filas con formato:&#10;Abonado; Cliente; Suministro; Tarifa; Razón Social; Domicilio Suministro; Medidor; NOVEDAD1; NOVEDAD2"
+            class="w-full bg-slate-50 border-2 border-slate-200 focus:bg-white focus:border-brand-500 rounded-xl p-3 text-xs font-mono text-slate-800 focus:outline-none"
+          ></textarea>
+        </div>
+
+        <div class="pt-2 flex gap-2">
+          <button type="button" onclick="closeNewRouteModal()" class="px-4 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm transition">
+            Cancelar
+          </button>
+          <button type="submit" class="flex-1 bg-brand-600 hover:bg-brand-700 text-white font-extrabold text-sm py-3 px-5 rounded-xl shadow-md flex items-center justify-center gap-2 transition">
+            <i data-lucide="folder-check" class="w-4 h-4"></i>
+            <span>Guardar Ruta</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL 2B: CRUCE CON PLANILLA CSV DEL SISTEMA GIS                      -->
+  <!-- ===================================================================== -->
+  <div id="gis-modal" class="fixed inset-0 bg-slate-950/75 backdrop-blur-xs z-40 hidden flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl shadow-2xl max-h-[92vh] flex flex-col animate-slide-up overflow-hidden">
+      
+      <div class="px-5 py-4 bg-indigo-950 text-white flex items-center justify-between shrink-0">
+        <div class="flex items-center gap-2.5">
+          <div class="bg-indigo-500 text-white p-2 rounded-xl">
+            <i data-lucide="git-merge" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <h3 class="text-base font-extrabold leading-tight">Cruzar Planilla CSV de GIS</h3>
+            <p class="text-xs text-indigo-200">Filtra rutas e inmuebles y asócialos a la ruta activa</p>
+          </div>
+        </div>
+        <button onclick="closeGisModal()" class="p-2 bg-indigo-900 hover:bg-indigo-800 rounded-xl text-indigo-200">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <form onsubmit="processGisAssociation(event)" class="p-5 overflow-y-auto space-y-4 flex-1">
+        
+        <!-- Carga de Archivo CSV GIS -->
+        <div class="bg-indigo-50/70 border-2 border-dashed border-indigo-400 rounded-2xl p-4 text-center space-y-2">
+          <div class="w-10 h-10 bg-indigo-600 text-white rounded-xl flex items-center justify-center mx-auto shadow">
+            <i data-lucide="map" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <h4 class="text-sm font-extrabold text-slate-900">Seleccionar CSV exportado del GIS</h4>
+            <p class="text-[11px] text-slate-600 mt-0.5">
+              Soporta delimitadores <code class="bg-white px-1 rounded">;</code> o <code class="bg-white px-1 rounded">,</code> con columnas de Ruta, Inmueble, Suministro, Cliente, Medidor y Coordenadas.
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center justify-center gap-2">
+            <label class="inline-flex items-center gap-2 cursor-pointer bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white text-xs font-extrabold px-4 py-2.5 rounded-xl shadow transition">
+              <i data-lucide="folder-open" class="w-4 h-4"></i>
+              <span>Cargar CSV de GIS</span>
+              <input type="file" id="gis-file-input" accept=".csv,.txt,.xlsx,.xls,text/csv,text/comma-separated-values,application/csv,application/vnd.ms-excel,text/plain,*/*" onchange="handleGisFileUpload(event)" class="hidden" />
+            </label>
+            <button type="button" onclick="toggleGisPasteBox()" class="inline-flex items-center gap-1.5 bg-white hover:bg-indigo-100 text-indigo-800 border border-indigo-300 text-xs font-extrabold px-3.5 py-2.5 rounded-xl transition">
+              <i data-lucide="clipboard-paste" class="w-4 h-4"></i>
+              <span>Pegar texto CSV</span>
+            </button>
+          </div>
+          <div id="gis-paste-wrapper" class="hidden pt-2 text-left space-y-2">
+            <textarea id="gis-paste-textarea" rows="4" placeholder="Pega aquí las líneas del CSV del GIS (incluyendo la primera fila de encabezados)..." class="w-full bg-white border border-indigo-300 rounded-xl p-2.5 text-xs font-mono text-slate-800 focus:outline-none focus:border-indigo-600"></textarea>
+            <button type="button" onclick="parsePastedGisCsv()" class="w-full bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-extrabold py-2 rounded-xl transition">
+              Procesar CSV Pegado
+            </button>
+          </div>
+          <div id="gis-file-feedback" class="hidden text-xs font-bold text-indigo-900 bg-indigo-100 px-3 py-1.5 rounded-lg"></div>
+        </div>
+
+        <!-- Configuración de Columnas y Filtro (visible tras cargar CSV) -->
+        <div id="gis-mapping-section" class="hidden space-y-3 border-t border-slate-200 pt-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label class="block text-[11px] font-bold text-slate-700 mb-1">Columna Ruta (GIS)</label>
+              <select id="gis-col-route" onchange="updateGisPreviewCount()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-900"></select>
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-700 mb-1">Filtrar Ruta (opcional)</label>
+              <input type="text" id="gis-filter-route" oninput="updateGisPreviewCount()" placeholder="Ej: 15 (vacío = todas)" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-900" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label class="block text-[11px] font-bold text-slate-700 mb-1">Columna Suministro (GIS) *</label>
+              <select id="gis-col-inmueble" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-900"></select>
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-700 mb-1">Campo de Cruce (Llave)</label>
+              <select id="gis-match-strategy" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-900">
+                <option value="usuario_gis" selected>Cliente-Smtro ↔ Usuario GIS (ej: 900000-0064)</option>
+                <option value="medidor">Por N° de Medidor (Excel ↔ GIS)</option>
+                <option value="auto">Automático (Medidor / Suministro / Cliente / Abonado)</option>
+                <option value="suministro">Por Suministro</option>
+                <option value="cliente">Por N° de Cliente</option>
+                <option value="abonado">Por Abonado</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div>
+              <label class="block text-[11px] font-bold text-slate-700 mb-1">Columna Llave en GIS</label>
+              <select id="gis-col-key" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-900"></select>
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-700 mb-1">Latitud / Y / WKT</label>
+              <select id="gis-col-lat" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-900"></select>
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-700 mb-1">Longitud / X (opc.)</label>
+              <select id="gis-col-lng" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-900"></select>
+            </div>
+          </div>
+
+          <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-[11px] text-slate-700 flex items-center justify-between">
+            <span>Filas GIS tras filtro de ruta:</span>
+            <strong id="gis-filtered-count" class="text-indigo-700 font-extrabold">0 registros</strong>
+          </div>
+          <div id="gis-sample-preview" class="hidden bg-indigo-50/60 border border-indigo-200 rounded-xl p-2.5 text-[11px] text-slate-700 space-y-0.5"></div>
+        </div>
+
+        <div class="pt-2 flex gap-2">
+          <button type="button" onclick="closeGisModal()" class="px-4 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm transition">
+            Cancelar
+          </button>
+          <button type="submit" id="btn-apply-gis" disabled class="flex-1 bg-indigo-600 disabled:bg-slate-300 hover:bg-indigo-700 text-white font-extrabold text-sm py-3 px-5 rounded-xl shadow-md flex items-center justify-center gap-2 transition">
+            <i data-lucide="check-circle" class="w-4 h-4"></i>
+            <span>Asociar a Ruta Activa</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL 3: CONFIRMACIÓN DE ELIMINACIÓN DE RUTA                          -->
+  <!-- ===================================================================== -->
+  <div id="confirm-modal" class="fixed inset-0 bg-slate-950/75 backdrop-blur-xs z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-white w-full max-w-sm rounded-3xl shadow-2xl p-6 space-y-4 animate-slide-up">
+      <div class="flex items-center gap-3">
+        <div class="bg-red-100 text-red-600 p-2.5 rounded-2xl shrink-0">
+          <i data-lucide="alert-triangle" class="w-6 h-6"></i>
+        </div>
+        <div>
+          <h3 id="confirm-title" class="text-base font-extrabold text-slate-900">¿Eliminar ruta?</h3>
+          <p id="confirm-message" class="text-xs text-slate-600 mt-0.5">Esta acción no se puede deshacer.</p>
+        </div>
+      </div>
+      <div class="flex gap-2 pt-2">
+        <button type="button" onclick="closeConfirmModal()" class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs py-3 rounded-xl transition">
+          Cancelar
+        </button>
+        <button type="button" id="confirm-accept-btn" class="flex-1 bg-red-600 hover:bg-red-700 text-white font-extrabold text-xs py-3 rounded-xl shadow transition">
+          Sí, Eliminar
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 4: VISTA PREVIA Y COPIA MANUAL DE TXT -->
+  <div id="txt-preview-modal" class="fixed inset-0 bg-slate-950/75 backdrop-blur-xs z-50 hidden flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl shadow-2xl max-h-[90vh] flex flex-col animate-slide-up overflow-hidden">
+      <div class="px-5 py-4 bg-slate-900 text-white flex items-center justify-between shrink-0">
+        <div>
+          <h3 class="text-base font-extrabold leading-tight">Vista Previa TXT</h3>
+          <p class="text-xs text-slate-400">Formato: 400; Suministro; latitud, longitud</p>
+        </div>
+        <button onclick="closeTxtPreviewModal()" class="p-2 bg-slate-800 hover:bg-slate-700 rounded-xl text-slate-300">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div class="p-4 space-y-3 overflow-y-auto flex-1">
+        <textarea id="txt-preview-textarea" readonly rows="10" class="w-full bg-slate-50 border-2 border-slate-200 rounded-2xl p-3 text-xs font-mono text-slate-800 focus:outline-none"></textarea>
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" onclick="copyTxtPreview()" class="bg-brand-600 hover:bg-brand-700 text-white font-extrabold text-xs py-3 px-4 rounded-xl shadow flex items-center justify-center gap-1.5 transition">
+            <i data-lucide="copy" class="w-4 h-4"></i>
+            <span>Copiar todo</span>
+          </button>
+          <button type="button" onclick="exportCurrentRouteTXT(false)" class="bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs py-3 px-4 rounded-xl shadow flex items-center justify-center gap-1.5 transition">
+            <i data-lucide="download" class="w-4 h-4"></i>
+            <span>Descargar .TXT</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- LÓGICA DE LA APLICACIÓN (JAVASCRIPT)                                  -->
+  <!-- ===================================================================== -->
+  <script>
+    const STORAGE_KEY = 'geomedidor_routes_v2';
+
+    // Muestra real extraída de "RUTA 15 ENZO.xlsx"
+    const RUTA_15_SAMPLE_ROWS = [
+      { abonado: '0', cliente: '529679', suministro: '2', tarifa: '111', razonSocial: '(AMUGENAL)', inmueble: 'BO.CENTRAL-LA', medidor: '22185', novedad1: '', novedad2: '' },
+      { abonado: '10', cliente: '900000', suministro: '64', tarifa: '480', razonSocial: 'CONSUMO PROPIO', inmueble: 'B°SUIPACHA S/N-', medidor: '844430', novedad1: '', novedad2: '' },
+      { abonado: '20', cliente: '69684', suministro: '1', tarifa: '452', razonSocial: 'JARDIN DE', inmueble: 'BO.CENTRAL-LA', medidor: '3557499', novedad1: '', novedad2: '' },
+      { abonado: '30', cliente: '69704', suministro: '1', tarifa: '452', razonSocial: 'JARDIN INFANTES', inmueble: 'BO.CENTRAL', medidor: '4437446', novedad1: '', novedad2: '' },
+      { abonado: '32', cliente: '69704', suministro: '3', tarifa: '452', razonSocial: 'JARDIN INFANTES', inmueble: 'BARRIO CENTRAL LA', medidor: '129619', novedad1: '', novedad2: '' },
+      { abonado: '40', cliente: '67644', suministro: '1', tarifa: '111', razonSocial: 'DIAZ HORACIO', inmueble: 'BO.CENTRAL-LA', medidor: '6444669', novedad1: '', novedad2: '' },
+      { abonado: '45', cliente: '529620', suministro: '1', tarifa: '111', razonSocial: 'LAURA MERCEDES', inmueble: 'B° CENTRAL N°0', medidor: '4272671', novedad1: '', novedad2: '' },
+      { abonado: '50', cliente: '358195', suministro: '1', tarifa: '111', razonSocial: 'CAZAL ANDRES', inmueble: 'B°CENTRAL LA', medidor: '476885', novedad1: '', novedad2: '' },
+      { abonado: '60', cliente: '67648', suministro: '1', tarifa: '111', razonSocial: 'PERTIÑEZ ELVIRA', inmueble: 'BO.CENTRAL-LA', medidor: '942653', novedad1: '', novedad2: '' },
+      { abonado: '70', cliente: '297569', suministro: '1', tarifa: '111', razonSocial: 'CASTILLO ESTHER', inmueble: 'BO.CENTRAL-LA', medidor: '2181343', novedad1: '', novedad2: '' },
+      { abonado: '80', cliente: '67652', suministro: '1', tarifa: '111', razonSocial: 'GUTIERREZ', inmueble: 'BO.CENTRAL-LA', medidor: '2652278', novedad1: '', novedad2: '' },
+      { abonado: '90', cliente: '67653', suministro: '1', tarifa: '111', razonSocial: 'REY FRANCISCO I.', inmueble: 'SAN MARTIN S/N', medidor: '838084', novedad1: '', novedad2: '' },
+      { abonado: '101', cliente: '557280', suministro: '1', tarifa: '111', razonSocial: 'CAROLINA', inmueble: 'SAN MARTIN', medidor: '3814594', novedad1: '', novedad2: '' },
+      { abonado: '110', cliente: '67646', suministro: '1', tarifa: '02A21', razonSocial: 'COCHANCOD', inmueble: 'BO.CENTRAL-LA', medidor: '817939', novedad1: '', novedad2: '' },
+      { abonado: '120', cliente: '67647', suministro: '1', tarifa: '02A21', razonSocial: 'CARLOS CATORCE', inmueble: 'BO.CENTRAL-LA', medidor: '5227909', novedad1: '', novedad2: '' },
+      { abonado: '145', cliente: '514317', suministro: '1', tarifa: '02A21', razonSocial: 'COMYTEL S.A', inmueble: 'B° CENTRAL N°0', medidor: '4870573', novedad1: '', novedad2: '' },
+      { abonado: '150', cliente: '69726', suministro: '1', tarifa: '02A42', razonSocial: 'MUNICIP.-LA', inmueble: 'BO.CENTRAL-LA', medidor: '3813887', novedad1: '', novedad2: '' },
+      { abonado: '155', cliente: '69725', suministro: '1', tarifa: '461', razonSocial: 'MUNICIP.-LA', inmueble: 'BO.CENTRAL-LA', medidor: '4027128', novedad1: '', novedad2: '' },
+      { abonado: '160', cliente: '67637', suministro: '1', tarifa: '02A21', razonSocial: 'CARLOS CATORCE', inmueble: 'BO.CENTRAL-', medidor: '3814769', novedad1: '', novedad2: '' },
+      { abonado: '170', cliente: '302449', suministro: '2', tarifa: '111', razonSocial: 'DOMINGUEZ OLGA', inmueble: 'B°CENTRAL PEGADO A', medidor: '4464173', novedad1: '', novedad2: '' },
+      { abonado: '276906', cliente: '276906', suministro: '4', tarifa: '111', razonSocial: 'BOGGIO ARIAS', inmueble: 'BARRIO CENTRAL', medidor: '3534026', novedad1: '', novedad2: '' },
+      { abonado: '900022', cliente: '302597', suministro: '2', tarifa: '111', razonSocial: 'ALVAREZ VICTOR', inmueble: 'M.MORENO ACCESO A', medidor: '2186512', novedad1: '', novedad2: '' }
+    ];
+
+    function buildDefaultState() {
+      const makeMeter = (item, idx, lat = null, lng = null, completed = false) => ({
+        id: `r15-${idx}-${item.medidor || idx}`,
+        abonado: item.abonado || '',
+        cliente: item.cliente || '',
+        suministro: item.suministro || '',
+        tarifa: item.tarifa || '',
+        razonSocial: item.razonSocial || '',
+        inmueble: item.inmueble || '',
+        address: item.inmueble || '',
+        medidor: item.medidor || '',
+        novedad1: item.novedad1 || '',
+        novedad2: item.novedad2 || '',
+        reading: completed ? '15420' : '',
+        notes: '',
+        lat,
+        lng,
+        accuracy: lat !== null ? 8 : null,
+        timestamp: completed ? new Date().toISOString() : null,
+        completed
+      });
+
+      const ruta15Meters = RUTA_15_SAMPLE_ROWS.map((row, i) => {
+        if (i === 0) return makeMeter(row, i, -26.5364, -59.3421, true);
+        if (i === 1) return makeMeter(row, i, -26.5371, -59.3435, true);
+        return makeMeter(row, i, null, null, false);
+      });
+
+      return {
+        activeRouteId: 'route-15-enzo',
+        routes: [
+          {
+            id: 'route-15-enzo',
+            name: 'RUTA 15 ENZO (Muestra — Subí tu .xlsx completo)',
+            meters: ruta15Meters
+          }
+        ]
+      };
+    }
+
+    let appState = null;
+    let currentFilter = 'pending';
+    let currentView = 'list';
+    let mapInstance = null;
+    let markersLayer = null;
+    let gisParsedRows = [];
+    let gisParsedHeaders = [];
+    let pendingConfirmCallback = null;
+    let livePosition = null;
+    let liveWatchId = null;
+    let userLocationMarker = null;
+    let wakeLockSentinel = null;
+
+    // Normaliza caracteres heredados de sistemas DOS/ANSI
+    function normalizeLegacyText(str, shouldClean = true) {
+      if (str === null || str === undefined) return '';
+      let text = String(str).trim();
+      if (!shouldClean) return text;
+      return text
+        .replace(/¦/g, '°')
+        .replace(/¬/g, '°')
+        .replace(/Ð/g, 'Ñ')
+        .replace(/\u0000/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && Array.isArray(parsed.routes) && parsed.routes.length > 0) {
+            appState = parsed;
+            if (!appState.routes.some(r => r.id === appState.activeRouteId)) {
+              appState.activeRouteId = appState.routes[0].id;
+            }
+            return;
+          }
+        }
+      } catch (err) {
+        console.error('Error cargando estado desde localStorage:', err);
+      }
+      appState = buildDefaultState();
+      saveState();
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+      } catch (err) {
+        console.error('Error guardando en localStorage:', err);
+        showToast('Advertencia: no se pudo guardar en almacenamiento local', 'error');
+      }
+    }
+
+    function getActiveRoute() {
+      if (!appState || !Array.isArray(appState.routes)) return null;
+      return appState.routes.find(r => r.id === appState.activeRouteId) || appState.routes[0] || null;
+    }
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+
+      const palette = {
+        success: 'bg-emerald-700 text-white border-emerald-500',
+        error: 'bg-red-700 text-white border-red-500',
+        info: 'bg-slate-900 text-white border-slate-700'
+      };
+
+      const toast = document.createElement('div');
+      toast.className = `${palette[type] || palette.info} border px-4 py-3 rounded-2xl shadow-xl text-xs sm:text-sm font-bold flex items-center justify-between gap-2 pointer-events-auto transition-all`;
+      toast.innerHTML = `<span>${escapeHtml(message)}</span>`;
+      container.appendChild(toast);
+
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transform = 'translateY(-8px)';
+        setTimeout(() => toast.remove(), 220);
+      }, 3200);
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function renderAll() {
+      renderRouteSelector();
+      updateCountdownPanel();
+      renderMetersList();
+      if (currentView === 'map') {
+        renderMapMarkers();
+      }
+      if (window.lucide && typeof window.lucide.createIcons === 'function') {
+        window.lucide.createIcons();
+      }
+    }
+
+    function renderRouteSelector() {
+      const selector = document.getElementById('route-selector');
+      if (!selector || !appState) return;
+
+      selector.innerHTML = appState.routes.map(route => {
+        const total = route.meters.length;
+        const remaining = route.meters.filter(m => !m.completed).length;
+        return `<option value="${escapeHtml(route.id)}" ${route.id === appState.activeRouteId ? 'selected' : ''}>${escapeHtml(route.name)} (Faltan ${remaining}/${total})</option>`;
+      }).join('');
+    }
+
+    function handleRouteChange(routeId) {
+      appState.activeRouteId = routeId;
+      saveState();
+      renderAll();
+      showToast('Ruta activa actualizada', 'info');
+    }
+
+    function updateCountdownPanel() {
+      const route = getActiveRoute();
+      const meters = route ? route.meters : [];
+      const total = meters.length;
+      const completed = meters.filter(m => m.completed).length;
+      const remaining = Math.max(0, total - completed);
+      const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
+
+      document.getElementById('countdown-remaining').textContent = String(remaining);
+      document.getElementById('countdown-total-label').textContent = `de ${total} medidores`;
+      document.getElementById('progress-percent').textContent = `${percent}%`;
+      document.getElementById('completed-count').textContent = String(completed);
+      document.getElementById('progress-bar').style.width = `${percent}%`;
+
+      document.getElementById('badge-pending').textContent = String(remaining);
+      document.getElementById('badge-completed').textContent = String(completed);
+      document.getElementById('badge-all').textContent = String(total);
+    }
+
+    function setFilter(filterName) {
+      currentFilter = filterName;
+      const buttons = {
+        pending: document.getElementById('filter-pending'),
+        completed: document.getElementById('filter-completed'),
+        all: document.getElementById('filter-all')
+      };
+
+      const activeClasses = {
+        pending: 'px-3.5 py-1.5 rounded-xl text-xs font-bold bg-amber-500 text-white shadow-sm transition whitespace-nowrap',
+        completed: 'px-3.5 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 text-white shadow-sm transition whitespace-nowrap',
+        all: 'px-3.5 py-1.5 rounded-xl text-xs font-bold bg-brand-600 text-white shadow-sm transition whitespace-nowrap'
+      };
+      const inactiveClass = 'px-3.5 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 transition whitespace-nowrap';
+
+      Object.keys(buttons).forEach(key => {
+        if (buttons[key]) {
+          buttons[key].className = key === filterName ? activeClasses[key] : inactiveClass;
+        }
+      });
+
+      renderMetersList();
+    }
+
+    function clearSearch() {
+      const input = document.getElementById('search-input');
+      if (input) {
+        input.value = '';
+        renderMetersList();
+      }
+    }
+
+    function renderMetersList() {
+      const container = document.getElementById('meters-list-container');
+      const searchInput = document.getElementById('search-input');
+      const clearBtn = document.getElementById('clear-search-btn');
+      if (!container) return;
+
+      const query = (searchInput?.value || '').trim().toLowerCase();
+      if (clearBtn) {
+        clearBtn.classList.toggle('hidden', query.length === 0);
+      }
+
+      const route = getActiveRoute();
+      const meters = route ? route.meters : [];
+
+      const filtered = meters.filter(m => {
+        if (currentFilter === 'pending' && m.completed) return false;
+        if (currentFilter === 'completed' && !m.completed) return false;
+
+        if (!query) return true;
+        const haystack = [
+          m.abonado,
+          m.cliente,
+          m.suministro,
+          m.tarifa,
+          m.razonSocial,
+          m.inmueble,
+          m.address,
+          m.medidor,
+          m.novedad1,
+          m.novedad2,
+          m.reading
+        ].join(' ').toLowerCase();
+
+        return haystack.includes(query);
+      });
+
+      if (filtered.length === 0) {
+        container.innerHTML = `
+          <div class="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-2">
+            <div class="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
+              <i data-lucide="inbox" class="w-6 h-6"></i>
+            </div>
+            <p class="text-sm font-bold text-slate-700">No hay medidores para mostrar con este filtro</p>
+            <p class="text-xs text-slate-500">Cambia de pestaña o agrega un nuevo medidor a la ruta.</p>
+          </div>
+        `;
+        if (window.lucide && typeof window.lucide.createIcons === 'function') {
+          window.lucide.createIcons();
+        }
+        return;
+      }
+
+      container.innerHTML = filtered.map(m => {
+        const hasGPS = m.lat !== null && m.lat !== undefined && m.lat !== '' &&
+                       m.lng !== null && m.lng !== undefined && m.lng !== '';
+        const statusBadge = m.completed
+          ? `<span class="inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+               <i data-lucide="check-circle-2" class="w-3.5 h-3.5"></i> Relevado
+             </span>`
+          : `<span class="inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800">
+               <i data-lucide="clock" class="w-3.5 h-3.5"></i> Pendiente
+             </span>`;
+
+        const gpsBadge = hasGPS
+          ? `<span class="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-lg bg-blue-50 text-blue-700 border border-blue-200">
+               <i data-lucide="map-pin" class="w-3 h-3"></i> ${Number(m.lat).toFixed(5)}, ${Number(m.lng).toFixed(5)}
+             </span>`
+          : `<span class="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-lg bg-slate-100 text-slate-500">
+               Sin GPS
+             </span>`;
+
+        const inmuebleTexto = m.inmueble || m.address || 'Sin domicilio';
+        const novedadTexto = [m.novedad1, m.novedad2].filter(Boolean).join(' / ');
+
+        return `
+          <div onclick="openMeterModal('${escapeHtml(m.id)}', ${!m.completed})" class="bg-white hover:bg-slate-50 active:scale-[0.995] border-2 ${m.completed ? 'border-emerald-200/80' : 'border-slate-200'} rounded-2xl p-3.5 shadow-xs cursor-pointer transition">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="text-xs font-black uppercase tracking-wider text-brand-700 bg-brand-50 border border-brand-200 px-2 py-0.5 rounded-lg">
+                    Med. ${escapeHtml(m.medidor || 'S/N')}
+                  </span>
+                  ${statusBadge}
+                  ${gpsBadge}
+                </div>
+                <h3 class="text-sm sm:text-base font-extrabold text-slate-900 mt-1.5 truncate">
+                  ${escapeHtml(m.razonSocial || 'Sin Razón Social')}
+                  <span class="text-xs font-semibold text-slate-500 ml-1">· Cli. ${escapeHtml(m.cliente || '-')}</span>
+                </h3>
+              </div>
+
+              ${m.reading !== '' && m.reading !== null && m.reading !== undefined ? `
+                <div class="text-right bg-amber-50 border border-amber-200 rounded-xl px-2.5 py-1 shrink-0">
+                  <div class="text-[10px] font-bold uppercase text-amber-700">Lectura</div>
+                  <div class="text-sm font-black text-slate-900">${escapeHtml(m.reading)}</div>
+                </div>
+              ` : `
+                <button type="button" onclick="event.stopPropagation(); openMeterModal('${escapeHtml(m.id)}', true);" class="bg-brand-600 hover:bg-brand-700 active:scale-95 text-white text-xs font-extrabold px-3 py-2 rounded-xl shadow-xs flex items-center gap-1 shrink-0">
+                  <i data-lucide="locate-fixed" class="w-3.5 h-3.5"></i>
+                  <span>Tomar</span>
+                </button>
+              `}
+            </div>
+
+            <div class="mt-2 text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+              <i data-lucide="home" class="w-3.5 h-3.5 text-slate-400 shrink-0"></i>
+              <span class="truncate">${escapeHtml(inmuebleTexto)}</span>
+            </div>
+
+            <div class="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] text-slate-500 font-medium">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span>Abonado: <strong class="text-slate-700">${escapeHtml(m.abonado || '-')}</strong></span>
+                <span>·</span>
+                <span>Suministro: <strong class="text-slate-700">${escapeHtml(m.suministro || '-')}</strong></span>
+                ${m.tarifa ? `<span>·</span><span>Tarifa: <strong class="text-slate-700">${escapeHtml(m.tarifa)}</strong></span>` : ''}
+              </div>
+              ${novedadTexto ? `<span class="text-amber-700 font-bold truncate max-w-[140px]">${escapeHtml(novedadTexto)}</span>` : ''}
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      if (window.lucide && typeof window.lucide.createIcons === 'function') {
+        window.lucide.createIcons();
+      }
+    }
+
+    function switchView(viewName) {
+      currentView = viewName;
+      const listView = document.getElementById('view-list');
+      const mapView = document.getElementById('view-map');
+      const navList = document.getElementById('nav-btn-list');
+      const navMap = document.getElementById('nav-btn-map');
+
+      if (viewName === 'map') {
+        listView.classList.add('hidden');
+        mapView.classList.remove('hidden');
+        if (navMap) navMap.className = 'flex flex-col items-center justify-center py-1.5 rounded-xl text-brand-600 bg-brand-50 font-extrabold text-[11px] transition';
+        if (navList) navList.className = 'flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-500 hover:text-slate-900 font-bold text-[11px] transition';
+        initOrUpdateMap();
+      } else {
+        mapView.classList.add('hidden');
+        listView.classList.remove('hidden');
+        if (navList) navList.className = 'flex flex-col items-center justify-center py-1.5 rounded-xl text-brand-600 bg-brand-50 font-extrabold text-[11px] transition';
+        if (navMap) navMap.className = 'flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-500 hover:text-slate-900 font-bold text-[11px] transition';
+      }
+
+      if (window.lucide && typeof window.lucide.createIcons === 'function') {
+        window.lucide.createIcons();
+      }
+    }
+
+    function initOrUpdateMap() {
+      if (typeof L === 'undefined') {
+        showToast('El mapa requiere conexión para cargar Leaflet', 'error');
+        return;
+      }
+
+      if (!mapInstance) {
+        mapInstance = L.map('map-container').setView([-26.5364, -59.3421], 15);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          attribution: '&copy; OpenStreetMap contributors',
+          maxZoom: 19
+        }).addTo(mapInstance);
+        markersLayer = L.layerGroup().addTo(mapInstance);
+      }
+
+      setTimeout(() => {
+        mapInstance.invalidateSize();
+        renderMapMarkers();
+      }, 120);
+    }
+
+    function renderMapMarkers() {
+      if (!mapInstance || !markersLayer) return;
+      markersLayer.clearLayers();
+
+      const route = getActiveRoute();
+      const geoMeters = (route ? route.meters : []).filter(m =>
+        m.lat !== null && m.lat !== undefined && m.lat !== '' &&
+        m.lng !== null && m.lng !== undefined && m.lng !== '' &&
+        !Number.isNaN(Number(m.lat)) && !Number.isNaN(Number(m.lng))
+      );
+
+      const summaryEl = document.getElementById('map-points-summary');
+      if (summaryEl) {
+        summaryEl.textContent = `${geoMeters.length} medidor(es) con coordenadas GPS en "${route ? route.name : 'Ruta'}"`;
+      }
+
+      const bounds = [];
+      geoMeters.forEach(m => {
+        const lat = Number(m.lat);
+        const lng = Number(m.lng);
+        bounds.push([lat, lng]);
+
+        const marker = L.circleMarker([lat, lng], {
+          radius: 9,
+          fillColor: m.completed ? '#059669' : '#d97706',
+          color: '#ffffff',
+          weight: 2.5,
+          opacity: 1,
+          fillOpacity: 0.92
+        });
+
+        const popupHtml = `
+          <div class="text-xs space-y-1">
+            <div class="font-extrabold text-slate-900">Medidor ${escapeHtml(m.medidor || 'S/N')}</div>
+            <div><strong>Titular:</strong> ${escapeHtml(m.razonSocial || '-')}</div>
+            <div><strong>Inmueble:</strong> ${escapeHtml(m.inmueble || m.address || '-')}</div>
+            <div><strong>Lectura:</strong> ${escapeHtml(m.reading || 'Pendiente')}</div>
+            <div class="text-[11px] text-slate-500">${lat.toFixed(6)}, ${lng.toFixed(6)}</div>
+          </div>
+        `;
+        marker.bindPopup(popupHtml);
+        marker.addTo(markersLayer);
+      });
+
+      if (bounds.length > 0) {
+        mapInstance.fitBounds(bounds, { padding: [36, 36], maxZoom: 17 });
+      }
+      updateUserMarkerOnMap();
+    }
+
+    function centerMapOnPoints() {
+      if (!mapInstance) {
+        initOrUpdateMap();
+        return;
+      }
+      renderMapMarkers();
+      showToast('Mapa centrado en los puntos relevados', 'info');
+    }
+
+    function centerMapOnMyLocation() {
+      if (!mapInstance) initOrUpdateMap();
+      if (livePosition) {
+        mapInstance.setView([livePosition.lat, livePosition.lng], 18);
+        updateUserMarkerOnMap();
+        showToast('Centrado en tu posición GPS actual', 'info');
+      } else {
+        showToast('Esperando señal satelital del celular...', 'info');
+      }
+    }
+
+    function updateUserMarkerOnMap() {
+      if (!mapInstance || !livePosition || typeof L === 'undefined') return;
+      const latlng = [livePosition.lat, livePosition.lng];
+      if (!userLocationMarker) {
+        userLocationMarker = L.circleMarker(latlng, {
+          radius: 8,
+          fillColor: '#2563eb',
+          color: '#ffffff',
+          weight: 3,
+          fillOpacity: 1
+        }).addTo(mapInstance).bindPopup('Tu ubicación actual');
+      } else {
+        userLocationMarker.setLatLng(latlng);
+      }
+    }
+
+    // =========================================================================
+    // MODAL DE REGISTRO DE MEDIDOR Y GEOLOCALIZACIÓN GPS
+    // =========================================================================
+    function openMeterModal(meterId, autoCaptureGps = false) {
+      const modal = document.getElementById('meter-modal');
+      const form = document.getElementById('meter-form');
+      if (!modal || !form) return;
+
+      form.reset();
+      document.getElementById('edit-meter-id').value = '';
+      document.getElementById('field-novedad1').classList.add('hidden');
+      document.getElementById('field-novedad1').value = '';
+      document.getElementById('field-novedad1-preset').value = '';
+      document.getElementById('btn-mark-pending').classList.add('hidden');
+
+      if (!meterId) {
+        document.getElementById('meter-modal-title').textContent = 'Nuevo Medidor en Ruta';
+        document.getElementById('meter-modal-subtitle').textContent = 'Completar datos y capturar GPS';
+        if (livePosition) {
+          updateGpsUI(livePosition.lat, livePosition.lng, livePosition.accuracy);
+        } else {
+          updateGpsUI(null, null, null);
+        }
+      } else {
+        const route = getActiveRoute();
+        const meter = route ? route.meters.find(item => item.id === meterId) : null;
+        if (!meter) {
+          showToast('No se encontró el medidor seleccionado', 'error');
+          return;
+        }
+
+        document.getElementById('edit-meter-id').value = meter.id;
+        document.getElementById('meter-modal-title').textContent = `Medidor ${meter.medidor || 'S/N'}`;
+        document.getElementById('meter-modal-subtitle').textContent = meter.razonSocial || 'Registro de lectura y GPS';
+
+        document.getElementById('field-abonado').value = meter.abonado || '';
+        document.getElementById('field-client').value = meter.cliente || '';
+        document.getElementById('field-supply-number').value = meter.suministro || '';
+        document.getElementById('field-tarifa').value = meter.tarifa || '';
+        document.getElementById('field-meter-number').value = meter.medidor || '';
+        document.getElementById('field-business-name').value = meter.razonSocial || '';
+        document.getElementById('field-address').value = meter.inmueble || meter.address || '';
+        document.getElementById('field-reading').value = meter.reading ?? '';
+        document.getElementById('field-novedad2').value = meter.novedad2 || '';
+        document.getElementById('field-notes').value = meter.notes || '';
+
+        const nov1 = meter.novedad1 || '';
+        const presetSelect = document.getElementById('field-novedad1-preset');
+        const customInput = document.getElementById('field-novedad1');
+        const matchingOption = Array.from(presetSelect.options).some(opt => opt.value === nov1);
+        if (matchingOption) {
+          presetSelect.value = nov1;
+          customInput.classList.add('hidden');
+          customInput.value = nov1;
+        } else {
+          presetSelect.value = 'CUSTOM';
+          customInput.classList.remove('hidden');
+          customInput.value = nov1;
+        }
+
+        if (meter.completed) {
+          document.getElementById('btn-mark-pending').classList.remove('hidden');
+        }
+
+        const hasExistingCoords = meter.lat !== null && meter.lat !== undefined && meter.lat !== '' &&
+                                  meter.lng !== null && meter.lng !== undefined && meter.lng !== '';
+        if (hasExistingCoords) {
+          updateGpsUI(meter.lat, meter.lng, meter.accuracy);
+        } else if (autoCaptureGps && livePosition) {
+          updateGpsUI(livePosition.lat, livePosition.lng, livePosition.accuracy);
+        } else {
+          updateGpsUI(null, null, null);
+        }
+      }
+
+      modal.classList.remove('hidden');
+      if (autoCaptureGps) {
+        captureCurrentGPS(true);
+      }
+      if (window.lucide && typeof window.lucide.createIcons === 'function') {
+        window.lucide.createIcons();
+      }
+    }
+
+    function closeMeterModal() {
+      const modal = document.getElementById('meter-modal');
+      if (modal) modal.classList.add('hidden');
+    }
+
+    function handleNovedad1Select(val) {
+      const customInput = document.getElementById('field-novedad1');
+      if (!customInput) return;
+      if (val === 'CUSTOM') {
+        customInput.classList.remove('hidden');
+        customInput.focus();
+      } else {
+        customInput.classList.add('hidden');
+        customInput.value = val;
+      }
+    }
+
+    function updateGpsUI(lat, lng, accuracy) {
+      const latInput = document.getElementById('field-lat');
+      const lngInput = document.getElementById('field-lng');
+      const accInput = document.getElementById('field-accuracy');
+      const badge = document.getElementById('gps-status-badge');
+      const linkWrapper = document.getElementById('gmaps-link-wrapper');
+      const linkEl = document.getElementById('gmaps-external-link');
+
+      const hasCoords = lat !== null && lat !== undefined && lat !== '' &&
+                        lng !== null && lng !== undefined && lng !== '' &&
+                        !Number.isNaN(Number(lat)) && !Number.isNaN(Number(lng));
+
+      if (hasCoords) {
+        const numLat = Number(lat);
+        const numLng = Number(lng);
+        if (latInput) latInput.value = numLat.toFixed(6);
+        if (lngInput) lngInput.value = numLng.toFixed(6);
+        if (accInput) {
+          accInput.value = (accuracy !== null && accuracy !== undefined && !Number.isNaN(Number(accuracy)))
+            ? `±${Math.round(Number(accuracy))} m`
+            : 'OK';
+        }
+        if (badge) {
+          badge.textContent = 'GPS Fijado';
+          badge.className = 'text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800';
+        }
+        if (linkWrapper && linkEl) {
+          linkEl.href = `https://www.google.com/maps?q=${numLat},${numLng}`;
+          linkWrapper.classList.remove('hidden');
+        }
+      } else {
+        if (latInput) latInput.value = '';
+        if (lngInput) lngInput.value = '';
+        if (accInput) accInput.value = '';
+        if (badge) {
+          badge.textContent = 'Sin capturar';
+          badge.className = 'text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-700';
+        }
+        if (linkWrapper) linkWrapper.classList.add('hidden');
+      }
+    }
+
+    function captureCurrentGPS(silent = false) {
+      if (!navigator.geolocation) {
+        showGpsDiagnostic('Este navegador no soporta geolocalización GPS.', 'Abrí la app desde Google Chrome o Safari.');
+        if (!silent) showToast('Este navegador no soporta geolocalización GPS', 'error');
+        return;
+      }
+
+      if (!window.isSecureContext && location.protocol === 'file:') {
+        showGpsDiagnostic(
+          'Archivo local (file://) sin permiso GPS en Chrome',
+          'Android bloquea el GPS en archivos locales. Solución rápida: subí el HTML gratis a netlify.com/drop (HTTPS) o activá en Chrome: chrome://flags → "Insecure origins treated as secure" → agregá file:// y reiniciá Chrome.'
+        );
+      }
+
+      const btn = document.getElementById('btn-capture-gps');
+      const badge = document.getElementById('gps-status-badge');
+      if (btn) btn.disabled = true;
+      if (badge) {
+        badge.textContent = 'Buscando satélite...';
+        badge.className = 'text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800';
+      }
+
+      const onSuccess = pos => {
+        if (btn) btn.disabled = false;
+        hideGpsDiagnostic();
+        livePosition = {
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          accuracy: pos.coords.accuracy
+        };
+        updateLiveGpsHeader();
+        updateGpsUI(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy);
+        if (!silent) showToast(`Ubicación GPS fijada (±${Math.round(pos.coords.accuracy || 0)}m)`, 'success');
+      };
+
+      const onFinalError = err => {
+        if (btn) btn.disabled = false;
+        if (livePosition) {
+          updateGpsUI(livePosition.lat, livePosition.lng, livePosition.accuracy);
+          return;
+        }
+        updateGpsUI(null, null, null);
+
+        let title = 'No se pudo activar el GPS del celular';
+        let desc = 'Verificá que la Ubicación del teléfono esté encendida y dale permiso a Chrome.';
+        if (err && err.code === 1) {
+          title = 'Permiso de ubicación denegado';
+          desc = location.protocol === 'file:'
+            ? 'Al abrirlo como archivo descargado, Chrome bloquea el GPS. Subilo a netlify.com/drop (HTTPS) o habilitá file:// en chrome://flags → Insecure origins treated as secure.'
+            : 'Tocá el ícono del candado/ajustes junto a la barra de dirección en Chrome → Permisos → Ubicación → Permitir.';
+        } else if (err && err.code === 2) {
+          title = 'Señal GPS no disponible';
+          desc = 'Encendé la Ubicación / GPS en la barra superior de Android y salí a cielo abierto.';
+        } else if (err && err.code === 3) {
+          title = 'Tiempo de espera agotado';
+          desc = 'El satélite tardó en responder. Tocá "Fijar GPS Aquí" nuevamente o ingresá Latitud/Longitud.';
+        }
+        showGpsDiagnostic(title, desc);
+        if (!silent) showToast(title, 'error');
+      };
+
+      // Intento 1: Alta precisión (chip GPS). Si falla o tarda, reintenta con red/Wi-Fi.
+      navigator.geolocation.getCurrentPosition(
+        onSuccess,
+        () => {
+          navigator.geolocation.getCurrentPosition(
+            onSuccess,
+            onFinalError,
+            { enableHighAccuracy: false, timeout: 10000, maximumAge: 15000 }
+          );
+        },
+        { enableHighAccuracy: true, timeout: 8000, maximumAge: 3000 }
+      );
+    }
+
+    function retryGpsFromHeader() {
+      startLiveGpsWatcher(true);
+      captureCurrentGPS(false);
+    }
+
+    function showGpsDiagnostic(title, desc) {
+      const box = document.getElementById('gps-help-box');
+      const t = document.getElementById('gps-help-title');
+      const d = document.getElementById('gps-help-desc');
+      if (t) t.textContent = title;
+      if (d) d.textContent = desc;
+      if (box) box.classList.remove('hidden');
+    }
+
+    function hideGpsDiagnostic() {
+      const box = document.getElementById('gps-help-box');
+      if (box) box.classList.add('hidden');
+    }
+
+    function syncManualCoords() {
+      const lat = document.getElementById('field-lat')?.value.trim();
+      const lng = document.getElementById('field-lng')?.value.trim();
+      if (lat && lng && !Number.isNaN(Number(lat)) && !Number.isNaN(Number(lng))) {
+        updateGpsUI(Number(lat), Number(lng), null);
+      }
+    }
+
+    function startLiveGpsWatcher(forceRestart = false) {
+      if (!navigator.geolocation) {
+        const txt = document.getElementById('live-gps-text');
+        if (txt) txt.textContent = 'GPS no disponible en navegador';
+        return;
+      }
+
+      if (forceRestart && liveWatchId !== null) {
+        navigator.geolocation.clearWatch(liveWatchId);
+        liveWatchId = null;
+      }
+      if (liveWatchId !== null) return;
+
+      liveWatchId = navigator.geolocation.watchPosition(
+        pos => {
+          livePosition = {
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            accuracy: pos.coords.accuracy
+          };
+          hideGpsDiagnostic();
+          updateLiveGpsHeader();
+          updateUserMarkerOnMap();
+        },
+        err => {
+          const dot = document.getElementById('live-gps-dot');
+          const txt = document.getElementById('live-gps-text');
+          if (dot) dot.className = 'w-2 h-2 rounded-full bg-red-400 shrink-0';
+          if (txt) {
+            txt.textContent = (err && err.code === 1 && location.protocol === 'file:')
+              ? 'GPS bloqueado en archivo local (tocar ayuda)'
+              : 'GPS inactivo — Tocar para activar';
+          }
+        },
+        { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
+      );
+    }
+
+    function updateLiveGpsHeader() {
+      if (!livePosition) return;
+      const dot = document.getElementById('live-gps-dot');
+      const txt = document.getElementById('live-gps-text');
+      if (dot) dot.className = 'w-2 h-2 rounded-full bg-emerald-400 shrink-0';
+      if (txt) {
+        txt.textContent = `GPS Activo (±${Math.round(livePosition.accuracy || 0)}m) · ${livePosition.lat.toFixed(5)}, ${livePosition.lng.toFixed(5)}`;
+      }
+    }
+
+    async function toggleWakeLock() {
+      const btn = document.getElementById('btn-wakelock');
+      const label = document.getElementById('wakelock-label');
+      if (!('wakeLock' in navigator)) {
+        showToast('Tu navegador no permite bloquear el apagado automático', 'info');
+        return;
+      }
+
+      try {
+        if (wakeLockSentinel) {
+          await wakeLockSentinel.release();
+          wakeLockSentinel = null;
+          if (btn) btn.className = 'bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-bold px-2.5 py-2 rounded-xl border border-slate-700 flex items-center gap-1 transition';
+          if (label) label.textContent = 'Pantalla';
+          showToast('Modo pantalla siempre encendida desactivado', 'info');
+        } else {
+          wakeLockSentinel = await navigator.wakeLock.request('screen');
+          if (btn) btn.className = 'bg-emerald-700 text-white text-[11px] font-extrabold px-2.5 py-2 rounded-xl border border-emerald-500 flex items-center gap-1 transition';
+          if (label) label.textContent = 'Activa';
+          showToast('Pantalla bloqueada encendida para recorrido en calle', 'success');
+        }
+      } catch (err) {
+        showToast('No se pudo activar pantalla continua', 'error');
+      }
+    }
+
+    function openToolsModal() {
+      const modal = document.getElementById('tools-modal');
+      if (modal) {
+        modal.classList.remove('hidden');
+        if (window.lucide && typeof window.lucide.createIcons === 'function') {
+          window.lucide.createIcons();
+        }
+      }
+    }
+
+    function closeToolsModal() {
+      const modal = document.getElementById('tools-modal');
+      if (modal) modal.classList.add('hidden');
+    }
+
+    function simulateGPS() {
+      const baseLat = -26.5364;
+      const baseLng = -59.3421;
+      const jitterLat = (Math.random() - 0.5) * 0.004;
+      const jitterLng = (Math.random() - 0.5) * 0.004;
+      updateGpsUI(baseLat + jitterLat, baseLng + jitterLng, 6);
+      showToast('Coordenadas GPS simuladas para prueba', 'info');
+    }
+
+    function getFormNovedad1() {
+      const preset = document.getElementById('field-novedad1-preset').value;
+      const custom = document.getElementById('field-novedad1').value.trim();
+      return preset === 'CUSTOM' ? custom : preset;
+    }
+
+    function saveMeterRecord(event, advanceToNext = false) {
+      if (event) event.preventDefault();
+
+      const route = getActiveRoute();
+      if (!route) {
+        showToast('No hay ninguna ruta activa', 'error');
+        return false;
+      }
+
+      const editId = document.getElementById('edit-meter-id').value.trim();
+      const abonado = document.getElementById('field-abonado').value.trim();
+      const cliente = document.getElementById('field-client').value.trim();
+      const suministro = document.getElementById('field-supply-number').value.trim();
+      const tarifa = document.getElementById('field-tarifa').value.trim();
+      const medidor = document.getElementById('field-meter-number').value.trim();
+      const razonSocial = document.getElementById('field-business-name').value.trim();
+      const inmueble = document.getElementById('field-address').value.trim();
+      const reading = document.getElementById('field-reading').value.trim();
+      const novedad1 = getFormNovedad1();
+      const novedad2 = document.getElementById('field-novedad2').value.trim();
+      const notes = document.getElementById('field-notes').value.trim();
+
+      const rawLat = document.getElementById('field-lat').value.trim();
+      const rawLng = document.getElementById('field-lng').value.trim();
+      const rawAcc = document.getElementById('field-accuracy').value.replace(/[^0-9.]/g, '').trim();
+
+      if (!cliente || !suministro || !medidor || !inmueble) {
+        showToast('Completa Cliente, Suministro, N° de Medidor y Domicilio Suministro', 'error');
+        return false;
+      }
+
+      const lat = rawLat !== '' && !Number.isNaN(Number(rawLat)) ? Number(rawLat) : null;
+      const lng = rawLng !== '' && !Number.isNaN(Number(rawLng)) ? Number(rawLng) : null;
+      const accuracy = rawAcc !== '' && !Number.isNaN(Number(rawAcc)) ? Number(rawAcc) : null;
+
+      let savedId = editId;
+
+      if (editId) {
+        const idx = route.meters.findIndex(m => m.id === editId);
+        if (idx !== -1) {
+          route.meters[idx] = {
+            ...route.meters[idx],
+            abonado,
+            cliente,
+            suministro,
+            tarifa,
+            razonSocial,
+            inmueble,
+            address: inmueble,
+            medidor,
+            novedad1,
+            novedad2,
+            reading,
+            notes,
+            lat,
+            lng,
+            accuracy,
+            timestamp: new Date().toISOString(),
+            completed: true
+          };
+        }
+      } else {
+        savedId = `m-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+        route.meters.push({
+          id: savedId,
+          abonado,
+          cliente,
+          suministro,
+          tarifa,
+          razonSocial,
+          inmueble,
+          address: inmueble,
+          medidor,
+          novedad1,
+          novedad2,
+          reading,
+          notes,
+          lat,
+          lng,
+          accuracy,
+          timestamp: new Date().toISOString(),
+          completed: true
+        });
+      }
+
+      saveState();
+      renderAll();
+      showToast(`Medidor ${medidor} guardado como relevado`, 'success');
+
+      if (advanceToNext) {
+        const nextPending = route.meters.find(m => !m.completed && m.id !== savedId);
+        if (nextPending) {
+          openMeterModal(nextPending.id, true);
+        } else {
+          closeMeterModal();
+          showToast('¡Ruta completada! No quedan medidores pendientes', 'success');
+        }
+      } else {
+        closeMeterModal();
+      }
+
+      return true;
+    }
+
+    function saveAndNextPending() {
+      const form = document.getElementById('meter-form');
+      if (form && !form.reportValidity()) return;
+      saveMeterRecord(null, true);
+    }
+
+    function revertToPending() {
+      const editId = document.getElementById('edit-meter-id').value.trim();
+      const route = getActiveRoute();
+      if (!editId || !route) return;
+
+      const meter = route.meters.find(m => m.id === editId);
+      if (!meter) return;
+
+      meter.completed = false;
+      saveState();
+      renderAll();
+      closeMeterModal();
+      showToast(`Medidor ${meter.medidor} marcado nuevamente como pendiente`, 'info');
+    }
+
+    // =========================================================================
+    // IMPORTACIÓN EXCEL (.XLSX / .XLS), CSV O NUEVA RUTA
+    // =========================================================================
+    function openNewRouteModal() {
+      const modal = document.getElementById('new-route-modal');
+      const feedback = document.getElementById('excel-import-feedback');
+      if (feedback) {
+        feedback.classList.add('hidden');
+        feedback.textContent = '';
+      }
+      if (modal) {
+        modal.classList.remove('hidden');
+        if (window.lucide && typeof window.lucide.createIcons === 'function') {
+          window.lucide.createIcons();
+        }
+      }
+    }
+
+    function closeNewRouteModal() {
+      const modal = document.getElementById('new-route-modal');
+      if (modal) modal.classList.add('hidden');
+    }
+
+    function fillSampleImportText() {
+      const clean = document.getElementById('clean-legacy-chars')?.checked ?? true;
+      const lines = RUTA_15_SAMPLE_ROWS.slice(0, 6).map(r => [
+        r.abonado,
+        r.cliente,
+        r.suministro,
+        r.tarifa,
+        normalizeLegacyText(r.razonSocial, clean),
+        normalizeLegacyText(r.inmueble, clean),
+        r.medidor,
+        r.novedad1,
+        r.novedad2
+      ].join('; '));
+
+      document.getElementById('new-route-name').value = 'RUTA 15 ENZO';
+      document.getElementById('bulk-meters-textarea').value = lines.join('\n');
+    }
+
+    function mapRawObjectToMeter(rawObj, cleanLegacy = true) {
+      const getVal = (candidates) => {
+        for (const key of Object.keys(rawObj)) {
+          // Quita acentos (ó -> o, ñ -> n) antes de normalizar para que "Razón Social" coincida con "razonsocial"
+          const normKey = key
+            .toString()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .toLowerCase()
+            .replace(/[^a-z0-9]/g, '');
+          if (candidates.includes(normKey)) {
+            const v = rawObj[key];
+            if (v !== null && v !== undefined && String(v).trim() !== '') {
+              return normalizeLegacyText(v, cleanLegacy);
+            }
+          }
+        }
+        return '';
+      };
+
+      const abonado = getVal(['abonado', 'nroabonado', 'numabonado']);
+      const cliente = getVal(['cliente', 'nrocliente', 'codcliente', 'idcliente']);
+      const suministro = getVal(['suministro', 'nrosuministro', 'idsuministro', 'smtro']);
+      const tarifa = getVal(['tarifa', 'cat', 'categoria']);
+      const razonSocial = getVal(['razonsocial', 'razon', 'titular', 'nombre', 'clientenombre', 'apellidoynombre']);
+      const inmueble = getVal(['domiciliosuministro', 'domicilio', 'inmueble', 'direccion', 'calle']);
+      const medidor = getVal(['medidor', 'nromedidor', 'nummedidor', 'serie']);
+      const novedad1 = getVal(['novedad1', 'nov1', 'novedad']);
+      const novedad2 = getVal(['novedad2', 'nov2']);
+
+      // Ignorar filas separadoras o filas de encabezado repetidas en medio de la planilla
+      if (abonado === '/' && !medidor && !cliente) return null;
+      if (abonado.toLowerCase() === 'abonado' && cliente.toLowerCase() === 'cliente') return null;
+      if (!medidor && !cliente && !inmueble && !razonSocial) return null;
+
+      return {
+        abonado,
+        cliente,
+        suministro,
+        tarifa,
+        razonSocial,
+        inmueble,
+        medidor,
+        novedad1,
+        novedad2
+      };
+    }
+
+    function handleFileUpload(event) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+
+      const cleanLegacy = document.getElementById('clean-legacy-chars')?.checked ?? true;
+      const feedbackEl = document.getElementById('excel-import-feedback');
+      const baseName = file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim();
+
+      if (baseName && !document.getElementById('new-route-name').value.trim()) {
+        document.getElementById('new-route-name').value = baseName.toUpperCase();
+      }
+
+      const reader = new FileReader();
+      reader.onload = e => {
+        try {
+          if (typeof XLSX === 'undefined') {
+            showToast('Librería SheetJS no cargada', 'error');
+            return;
+          }
+
+          const data = new Uint8Array(e.target.result);
+          const workbook = XLSX.read(data, { type: 'array' });
+          const firstSheetName = workbook.SheetNames[0];
+          const worksheet = workbook.Sheets[firstSheetName];
+          const matrix = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: '' });
+
+          if (!matrix || matrix.length === 0) {
+            showToast('El archivo está vacío', 'error');
+            return;
+          }
+
+          // Detectar fila de encabezados buscando palabras clave como "medidor", "cliente" o "abonado"
+          let headerRowIndex = 0;
+          for (let r = 0; r < Math.min(10, matrix.length); r++) {
+            const rowText = matrix[r].map(c => String(c).toLowerCase()).join(' ');
+            if (rowText.includes('medidor') || (rowText.includes('cliente') && rowText.includes('abonado'))) {
+              headerRowIndex = r;
+              break;
+            }
+          }
+
+          const rawHeaders = matrix[headerRowIndex].map((h, idx) => {
+            const cleaned = String(h).trim();
+            return cleaned !== '' ? cleaned : `Col_${idx + 1}`;
+          });
+
+          const parsedMeters = [];
+          for (let r = headerRowIndex + 1; r < matrix.length; r++) {
+            const rowArr = matrix[r];
+            const rowObj = {};
+            rawHeaders.forEach((h, cIdx) => {
+              rowObj[h] = rowArr[cIdx] ?? '';
+            });
+            const mapped = mapRawObjectToMeter(rowObj, cleanLegacy);
+            if (mapped) parsedMeters.push(mapped);
+          }
+
+          const previewText = parsedMeters.map(m => [
+            m.abonado,
+            m.cliente,
+            m.suministro,
+            m.tarifa,
+            m.razonSocial,
+            m.inmueble,
+            m.medidor,
+            m.novedad1,
+            m.novedad2
+          ].join('; ')).join('\n');
+
+          document.getElementById('bulk-meters-textarea').value = previewText;
+          if (feedbackEl) {
+            feedbackEl.textContent = `Archivo "${file.name}" leído: ${parsedMeters.length} medidores detectados.`;
+            feedbackEl.classList.remove('hidden');
+          }
+          showToast(`${parsedMeters.length} medidores cargados desde "${file.name}"`, 'success');
+        } catch (err) {
+          console.error('Error procesando archivo Excel/CSV:', err);
+          showToast('Error al leer la planilla seleccionada', 'error');
+        }
+      };
+
+      reader.readAsArrayBuffer(file);
+      event.target.value = '';
+    }
+
+    function parseDelimitedText(text, cleanLegacy = true) {
+      const lines = text.split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 0);
+      const meters = [];
+
+      lines.forEach((line, idx) => {
+        if (idx === 0 && line.toLowerCase().includes('abonado') && line.toLowerCase().includes('medidor')) {
+          return;
+        }
+        const delimiter = line.includes(';') ? ';' : (line.includes('\t') ? '\t' : ',');
+        const cols = line.split(delimiter).map(c => normalizeLegacyText(c, cleanLegacy));
+
+        if (cols.length >= 7) {
+          const [abonado, cliente, suministro, tarifa, razonSocial, inmueble, medidor, novedad1 = '', novedad2 = ''] = cols;
+          if (abonado === '/' && !medidor) return;
+          meters.push({ abonado, cliente, suministro, tarifa, razonSocial, inmueble, medidor, novedad1, novedad2 });
+        } else if (cols.length >= 2) {
+          meters.push({
+            abonado: '',
+            cliente: cols[1] || '',
+            suministro: '',
+            tarifa: '',
+            razonSocial: cols[2] || '',
+            inmueble: cols[3] || cols[1] || '',
+            medidor: cols[0] || '',
+            novedad1: '',
+            novedad2: ''
+          });
+        }
+      });
+
+      return meters;
+    }
+
+    function createNewRoute(event) {
+      event.preventDefault();
+      const routeName = document.getElementById('new-route-name').value.trim();
+      const rawText = document.getElementById('bulk-meters-textarea').value.trim();
+      const cleanLegacy = document.getElementById('clean-legacy-chars')?.checked ?? true;
+
+      if (!routeName) {
+        showToast('Ingresa un nombre para la ruta', 'error');
+        return;
+      }
+
+      const parsed = rawText ? parseDelimitedText(rawText, cleanLegacy) : [];
+      const newRouteId = `route-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+
+      const meters = parsed.map((item, idx) => ({
+        id: `${newRouteId}-m-${idx}-${item.medidor || idx}`,
+        abonado: item.abonado || '',
+        cliente: item.cliente || '',
+        suministro: item.suministro || '',
+        tarifa: item.tarifa || '',
+        razonSocial: item.razonSocial || '',
+        inmueble: item.inmueble || '',
+        address: item.inmueble || '',
+        medidor: item.medidor || '',
+        novedad1: item.novedad1 || '',
+        novedad2: item.novedad2 || '',
+        reading: '',
+        notes: '',
+        lat: null,
+        lng: null,
+        accuracy: null,
+        timestamp: null,
+        completed: false
+      }));
+
+      appState.routes.unshift({
+        id: newRouteId,
+        name: routeName,
+        meters
+      });
+      appState.activeRouteId = newRouteId;
+
+      saveState();
+      renderAll();
+      closeNewRouteModal();
+      document.getElementById('new-route-name').value = '';
+      document.getElementById('bulk-meters-textarea').value = '';
+      showToast(`Ruta "${routeName}" creada con ${meters.length} medidores`, 'success');
+    }
+
+    // =========================================================================
+    // CRUCE CON PLANILLA CSV DEL SISTEMA GIS
+    // =========================================================================
+    function openGisModal() {
+      const modal = document.getElementById('gis-modal');
+      if (modal) {
+        modal.classList.remove('hidden');
+        if (window.lucide && typeof window.lucide.createIcons === 'function') {
+          window.lucide.createIcons();
+        }
+      }
+    }
+
+    function closeGisModal() {
+      const modal = document.getElementById('gis-modal');
+      if (modal) modal.classList.add('hidden');
+    }
+
+    function splitCsvLine(line, delimiter) {
+      const result = [];
+      let current = '';
+      let inQuotes = false;
+
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') {
+          inQuotes = !inQuotes;
+        } else if (ch === delimiter && !inQuotes) {
+          result.push(current.trim());
+          current = '';
+        } else {
+          current += ch;
+        }
+      }
+      result.push(current.trim());
+      return result;
+    }
+
+    function handleGisFileUpload(event) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+
+      const isExcel = /\.(xlsx|xls)$/i.test(file.name);
+      const reader = new FileReader();
+
+      reader.onload = e => {
+        try {
+          if (isExcel && typeof XLSX !== 'undefined') {
+            const data = new Uint8Array(e.target.result);
+            const workbook = XLSX.read(data, { type: 'array' });
+            const ws = workbook.Sheets[workbook.SheetNames[0]];
+            const rows = XLSX.utils.sheet_to_json(ws, { defval: '' });
+            if (!rows || rows.length === 0) {
+              showToast('La planilla GIS está vacía', 'error');
+              return;
+            }
+            gisParsedHeaders = Object.keys(rows[0]);
+            gisParsedRows = rows;
+            finalizeGisLoad(file.name);
+            return;
+          }
+
+          let text = '';
+          if (e.target.result instanceof ArrayBuffer) {
+            const bytes = new Uint8Array(e.target.result);
+            const utf8Text = new TextDecoder('utf-8').decode(bytes);
+            // Si contiene el carácter de reemplazo , decodificar como Windows-1252 / ISO-8859-1 típico de GIS
+            text = utf8Text.includes('\uFFFD') ? new TextDecoder('iso-8859-1').decode(bytes) : utf8Text;
+          } else {
+            text = String(e.target.result || '');
+          }
+
+          loadGisFromCsvText(text, file.name);
+        } catch (err) {
+          console.error('Error leyendo CSV GIS:', err);
+          showToast('Error al procesar el archivo del sistema GIS', 'error');
+        }
+      };
+
+      reader.readAsArrayBuffer(file);
+      event.target.value = '';
+    }
+
+    function toggleGisPasteBox() {
+      const box = document.getElementById('gis-paste-wrapper');
+      if (box) box.classList.toggle('hidden');
+    }
+
+    function parsePastedGisCsv() {
+      const raw = document.getElementById('gis-paste-textarea')?.value || '';
+      if (!raw.trim()) {
+        showToast('Pega primero el contenido del CSV del GIS', 'error');
+        return;
+      }
+      loadGisFromCsvText(raw, 'CSV Pegado');
+    }
+
+    function loadGisFromCsvText(text, sourceLabel) {
+      const lines = text.split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 0);
+      if (lines.length < 2) {
+        showToast('El CSV del GIS no contiene suficientes filas', 'error');
+        return;
+      }
+
+      const delimiter = lines[0].includes(';') ? ';' : (lines[0].includes('\t') ? '\t' : ',');
+      gisParsedHeaders = splitCsvLine(lines[0], delimiter).map((h, i) => h || `Col_${i + 1}`);
+      gisParsedRows = [];
+
+      for (let i = 1; i < lines.length; i++) {
+        const cols = splitCsvLine(lines[i], delimiter);
+        const obj = {};
+        gisParsedHeaders.forEach((h, idx) => {
+          obj[h] = cols[idx] ?? '';
+        });
+        gisParsedRows.push(obj);
+      }
+
+      finalizeGisLoad(sourceLabel);
+    }
+
+    function finalizeGisLoad(sourceLabel) {
+      populateGisColumnSelects(gisParsedHeaders);
+      document.getElementById('gis-mapping-section').classList.remove('hidden');
+      document.getElementById('btn-apply-gis').disabled = false;
+
+      const fb = document.getElementById('gis-file-feedback');
+      if (fb) {
+        fb.textContent = `GIS "${sourceLabel}" cargado (${gisParsedRows.length} filas).`;
+        fb.classList.remove('hidden');
+      }
+
+      updateGisPreviewCount();
+      showToast('Planilla GIS lista para cruzar', 'success');
+    }
+
+    function populateGisColumnSelects(headers) {
+      const routeSelect = document.getElementById('gis-col-route');
+      const inmuebleSelect = document.getElementById('gis-col-inmueble');
+      const keySelect = document.getElementById('gis-col-key');
+      const latSelect = document.getElementById('gis-col-lat');
+      const lngSelect = document.getElementById('gis-col-lng');
+
+      const optionsHtml = headers.map(h => `<option value="${escapeHtml(h)}">${escapeHtml(h)}</option>`).join('');
+      const optionalLngHtml = `<option value="">-- Ninguna / WKT / Lat,Lng --</option>` + optionsHtml;
+
+      routeSelect.innerHTML = optionsHtml;
+      inmuebleSelect.innerHTML = optionsHtml;
+      keySelect.innerHTML = optionsHtml;
+      latSelect.innerHTML = optionsHtml;
+      lngSelect.innerHTML = optionalLngHtml;
+
+      const normHeader = (h) => String(h || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '');
+
+      const pickBest = (keywords) => {
+        for (const h of headers) {
+          const low = normHeader(h);
+          if (keywords.some(k => low.includes(k))) return h;
+        }
+        return headers[0] || '';
+      };
+
+      routeSelect.value = pickBest(['ruta', 'route', 'circuito', 'zona']);
+      inmuebleSelect.value = pickBest(['suministro', 'smtro', 'idsum', 'nrosum', 'sum', 'nis', 'inmueble', 'padron', 'parcela', 'catastro']);
+      keySelect.value = pickBest(['usuario', 'medidor', 'nromed', 'nummed', 'serie', 'cliente', 'abonado', 'suministro', 'smtro', 'cuenta']);
+      latSelect.value = pickBest(['lat', 'y', 'geom', 'wkt', 'coord']);
+      lngSelect.value = pickBest(['lng', 'lon', 'long', 'x']);
+
+      inmuebleSelect.onchange = updateGisPreviewCount;
+      keySelect.onchange = updateGisPreviewCount;
+    }
+
+    function getFilteredGisRows() {
+      const routeCol = document.getElementById('gis-col-route')?.value;
+      const filterVal = (document.getElementById('gis-filter-route')?.value || '').trim().toLowerCase();
+
+      if (!filterVal || !routeCol) return gisParsedRows;
+      return gisParsedRows.filter(row => String(row[routeCol] ?? '').toLowerCase().includes(filterVal));
+    }
+
+    function updateGisPreviewCount() {
+      const countEl = document.getElementById('gis-filtered-count');
+      const previewEl = document.getElementById('gis-sample-preview');
+      const rows = getFilteredGisRows();
+      if (countEl) countEl.textContent = `${rows.length} registros`;
+
+      if (previewEl) {
+        const sumCol = document.getElementById('gis-col-inmueble')?.value;
+        const keyCol = document.getElementById('gis-col-key')?.value;
+        if (rows.length > 0 && sumCol && keyCol) {
+          const sample = rows[0];
+          previewEl.innerHTML = `
+            <div><strong>Ejemplo fila 1 →</strong> Llave (${escapeHtml(keyCol)}): <code class="bg-white px-1 rounded">${escapeHtml(sample[keyCol] ?? '')}</code></div>
+            <div>Suministro GIS (${escapeHtml(sumCol)}): <code class="bg-white px-1 rounded font-bold text-indigo-800">${escapeHtml(sample[sumCol] ?? '')}</code></div>
+          `;
+          previewEl.classList.remove('hidden');
+        } else {
+          previewEl.classList.add('hidden');
+        }
+      }
+    }
+
+    function extractCoordsFromGisRow(row, latCol, lngCol) {
+      const parseNum = val => {
+        if (val === null || val === undefined || val === '') return null;
+        const cleaned = String(val).trim().replace(',', '.');
+        const num = Number(cleaned);
+        return Number.isNaN(num) ? null : num;
+      };
+
+      const rawLat = latCol ? String(row[latCol] ?? '').trim() : '';
+      const rawLng = lngCol ? String(row[lngCol] ?? '').trim() : '';
+
+      if (lngCol && rawLng !== '') {
+        const lat = parseNum(rawLat);
+        const lng = parseNum(rawLng);
+        if (lat !== null && lng !== null) return { lat, lng };
+      }
+
+      // Soporte para formato WKT POINT(lng lat)
+      const wktMatch = rawLat.match(/POINT\s*\(\s*([-+]?\d+[.,]?\d*)\s+([-+]?\d+[.,]?\d*)\s*\)/i);
+      if (wktMatch) {
+        return {
+          lng: parseNum(wktMatch[1]),
+          lat: parseNum(wktMatch[2])
+        };
+      }
+
+      // Soporte para par "lat, lng" en una sola columna
+      const pairMatch = rawLat.match(/([-+]?\d+[.,]\d+)\s*[,;\s]\s*([-+]?\d+[.,]\d+)/);
+      if (pairMatch) {
+        return {
+          lat: parseNum(pairMatch[1]),
+          lng: parseNum(pairMatch[2])
+        };
+      }
+
+      return { lat: null, lng: null };
+    }
+
+    function processGisAssociation(event) {
+      if (event) event.preventDefault();
+      const route = getActiveRoute();
+      if (!route) {
+        showToast('No hay ninguna ruta activa para asociar', 'error');
+        return;
+      }
+
+      const gisRows = getFilteredGisRows();
+      if (gisRows.length === 0) {
+        showToast('No hay filas GIS disponibles con el filtro de ruta actual', 'error');
+        return;
+      }
+
+      const suministroGisCol = document.getElementById('gis-col-inmueble')?.value;
+      const keyCol = document.getElementById('gis-col-key')?.value;
+      const latCol = document.getElementById('gis-col-lat')?.value;
+      const lngCol = document.getElementById('gis-col-lng')?.value;
+      const strategy = document.getElementById('gis-match-strategy')?.value || 'usuario_gis';
+
+      const normalizeKey = (val) => {
+        const s = String(val ?? '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (!s) return '';
+        // Si es puramente numérico, quitar ceros a la izquierda para evitar fallos entre Excel y GIS
+        return /^\d+$/.test(s) ? String(Number(s)) : s;
+      };
+
+      // Arma la llave exacta "Cliente-Smtro" (ej: 900000-0064) comparando sin ceros a la izquierda
+      const parseUsuarioPair = (raw) => {
+        const parts = String(raw ?? '').trim().split(/[-/\s_]+/);
+        if (parts.length < 2) return null;
+        return {
+          cli: normalizeKey(parts[0]),
+          sub: normalizeKey(parts[1])
+        };
+      };
+
+      let matchedCount = 0;
+      let gisSumAssignedCount = 0;
+
+      route.meters.forEach(meter => {
+        const mCli = normalizeKey(meter.cliente);
+        const mSum = normalizeKey(meter.suministro);
+
+        const foundGis = gisRows.find(gRow => {
+          const rawGKey = gRow[keyCol];
+          const gKey = normalizeKey(rawGKey);
+          if (!gKey) return false;
+
+          if (strategy === 'usuario_gis') {
+            const pair = parseUsuarioPair(rawGKey);
+            if (pair && pair.cli && pair.sub) {
+              return pair.cli === mCli && pair.sub === mSum;
+            }
+            const mPadded = `${mCli}${String(mSum).padStart(4, '0')}`;
+            return gKey === mPadded;
+          }
+          if (strategy === 'medidor') return normalizeKey(meter.medidor) === gKey;
+          if (strategy === 'cliente') return mCli === gKey;
+          if (strategy === 'suministro') return mSum === gKey;
+          if (strategy === 'abonado') return normalizeKey(meter.abonado) === gKey;
+
+          const pair = parseUsuarioPair(rawGKey);
+          if (pair && pair.cli === mCli && pair.sub === mSum) return true;
+          return [meter.suministro, meter.medidor, meter.cliente, meter.abonado]
+            .some(val => normalizeKey(val) === gKey);
+        });
+
+        if (foundGis) {
+          const gisSuministro = String(foundGis[suministroGisCol] ?? '').trim();
+          if (gisSuministro) {
+            // Prioridad absoluta: el Suministro importado desde GIS reemplaza/asigna el suministro final
+            meter.gisSuministro = gisSuministro;
+            meter.suministro = gisSuministro;
+            gisSumAssignedCount++;
+
+            const colLow = suministroGisCol.toLowerCase();
+            if (colLow.includes('domicilio') || colLow.includes('direccion')) {
+              meter.inmueble = gisSuministro;
+              meter.address = gisSuministro;
+            }
+          }
+          const coords = extractCoordsFromGisRow(foundGis, latCol, lngCol);
+          if (coords.lat !== null && coords.lng !== null) {
+            meter.lat = coords.lat;
+            meter.lng = coords.lng;
+            meter.accuracy = meter.accuracy || 5;
+          }
+          matchedCount++;
+        }
+      });
+
+      saveState();
+      renderAll();
+      closeGisModal();
+      if (matchedCount === 0) {
+        showToast('0 coincidencias: revisa que "Columna Llave en GIS" sea el mismo dato que elegiste en "Campo de Cruce".', 'error');
+      } else {
+        showToast(`Cruce GIS OK: ${matchedCount} coincidencia(s), ${gisSumAssignedCount} suministro(s) cargados.`, 'success');
+      }
+    }
+
+    function buildRouteTxtContent() {
+      const route = getActiveRoute();
+      if (!route || route.meters.length === 0) return null;
+
+      const lines = route.meters.map(m => {
+        const hasCoords = m.lat !== null && m.lat !== undefined && m.lat !== '' &&
+                          m.lng !== null && m.lng !== undefined && m.lng !== '' &&
+                          !Number.isNaN(Number(m.lat)) && !Number.isNaN(Number(m.lng));
+        const coordsText = hasCoords ? `${Number(m.lat).toFixed(6)}, ${Number(m.lng).toFixed(6)}` : '';
+        const suministroFinal = m.gisSuministro || m.suministro || '';
+        return `400; ${suministroFinal}; ${coordsText}`;
+      });
+
+      return {
+        route,
+        lines,
+        content: lines.join('\r\n')
+      };
+    }
+
+    async function exportCurrentRouteTXT(tryMobileShare = false) {
+      const data = buildRouteTxtContent();
+      if (!data) {
+        showToast('No hay medidores en la ruta actual para exportar', 'error');
+        return;
+      }
+
+      const { route, lines, content: txtContent } = data;
+      const safeFileName = route.name.replace(/[^a-zA-Z0-9_-]/g, '_');
+      const fileName = `${safeFileName}_400_suministro_gps_${new Date().toISOString().slice(0, 10)}.txt`;
+      const blob = new Blob([txtContent], { type: 'text/plain;charset=utf-8;' });
+
+      // En celulares con soporte Web Share API permite enviar el TXT directo por WhatsApp/Mail
+      if (tryMobileShare && navigator.share && navigator.canShare) {
+        try {
+          const file = new File([blob], fileName, { type: 'text/plain' });
+          if (navigator.canShare({ files: [file] })) {
+            await navigator.share({
+              title: `Relevamiento ${route.name}`,
+              text: `Listado TXT (${lines.length} registros) — 400; Suministro; GPS`,
+              files: [file]
+            });
+            showToast('Listado TXT compartido', 'success');
+            return;
+          }
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+        }
+      }
+
+      try {
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = fileName;
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        // Retrasar la liberación del Blob URL para que los navegadores móviles alcancen a descargar el archivo
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+        showToast('Listado TXT (400; Suministro; GPS) descargado', 'success');
+      } catch (err) {
+        openTxtPreviewModal();
+        showToast('El navegador bloqueó la descarga; puedes copiar el TXT desde aquí', 'info');
+      }
+    }
+
+    function openTxtPreviewModal() {
+      const data = buildRouteTxtContent();
+      if (!data) {
+        showToast('No hay medidores en la ruta actual para mostrar', 'error');
+        return;
+      }
+      const textarea = document.getElementById('txt-preview-textarea');
+      if (textarea) textarea.value = data.content;
+      const modal = document.getElementById('txt-preview-modal');
+      if (modal) {
+        modal.classList.remove('hidden');
+        if (window.lucide && typeof window.lucide.createIcons === 'function') {
+          window.lucide.createIcons();
+        }
+      }
+    }
+
+    function closeTxtPreviewModal() {
+      const modal = document.getElementById('txt-preview-modal');
+      if (modal) modal.classList.add('hidden');
+    }
+
+    function copyTxtPreview() {
+      const textarea = document.getElementById('txt-preview-textarea');
+      if (!textarea) return;
+      textarea.select();
+      textarea.setSelectionRange(0, textarea.value.length);
+      try {
+        document.execCommand('copy');
+        showToast('Listado TXT copiado al portapapeles', 'success');
+      } catch (err) {
+        showToast('No se pudo copiar automáticamente; selecciona el texto manualmente', 'error');
+      }
+    }
+
+    function exportCurrentRouteExcel() {
+      const route = getActiveRoute();
+      if (!route || route.meters.length === 0) {
+        showToast('No hay medidores en la ruta actual para exportar', 'error');
+        return;
+      }
+      if (typeof XLSX === 'undefined') {
+        showToast('Librería SheetJS no disponible para exportar Excel', 'error');
+        return;
+      }
+
+      const rows = route.meters.map(m => ({
+        'Abonado': m.abonado || '',
+        'Cliente': m.cliente || '',
+        'Suministro': m.gisSuministro || m.suministro || '',
+        'Tarifa': m.tarifa || '',
+        'Razón Social': m.razonSocial || '',
+        'Domicilio Suministro': m.inmueble || m.address || '',
+        'Medidor': m.medidor || '',
+        'NOVEDAD1': m.novedad1 || '',
+        'NOVEDAD2': m.novedad2 || '',
+        'Lectura': m.reading ?? '',
+        'Latitud': m.lat ?? '',
+        'Longitud': m.lng ?? '',
+        'Precision_m': m.accuracy ?? '',
+        'Fecha_Hora_GPS': m.timestamp || '',
+        'Observaciones': m.notes || '',
+        'Estado': m.completed ? 'Relevado' : 'Pendiente'
+      }));
+
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Relevamiento');
+      const safeFileName = route.name.replace(/[^a-zA-Z0-9_-]/g, '_');
+      XLSX.writeFile(wb, `${safeFileName}_relevado_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      showToast('Planilla Excel (.xlsx) descargada', 'success');
+    }
+
+    function exportCurrentRouteCSV() {
+      const route = getActiveRoute();
+      if (!route || route.meters.length === 0) {
+        showToast('No hay medidores en la ruta actual para exportar', 'error');
+        return;
+      }
+
+      const headers = ['Abonado', 'Cliente', 'Suministro', 'Tarifa', 'Razón Social', 'Domicilio Suministro', 'Medidor', 'NOVEDAD1', 'NOVEDAD2', 'Lectura', 'Latitud', 'Longitud', 'Precision_m', 'Fecha_Hora_GPS', 'Observaciones', 'Estado'];
+      const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const lines = [headers.join(';')];
+      route.meters.forEach(m => {
+        lines.push([
+          m.abonado, m.cliente, m.gisSuministro || m.suministro, m.tarifa,
+          m.razonSocial, m.inmueble || m.address, m.medidor, m.novedad1,
+          m.novedad2, m.reading, m.lat, m.lng, m.accuracy, m.timestamp,
+          m.notes, m.completed ? 'Relevado' : 'Pendiente'
+        ].map(esc).join(';'));
+      });
+
+      const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${route.name.replace(/[^a-zA-Z0-9_-]/g, '_')}_relevado_${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      showToast('Planilla CSV descargada', 'success');
+    }
+
+    function exportFullBackupJSON() {
+      try {
+        const content = JSON.stringify(appState, null, 2);
+        const blob = new Blob([content], { type: 'application/json;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `geomedidor_respaldo_${new Date().toISOString().slice(0, 10)}.json`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+        showToast('Copia de seguridad (.json) guardada', 'success');
+      } catch (err) {
+        showToast('Error al generar la copia de seguridad', 'error');
+      }
+    }
+
+    function importFullBackupJSON(event) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = e => {
+        try {
+          const parsed = JSON.parse(String(e.target.result || ''));
+          if (parsed && Array.isArray(parsed.routes) && parsed.routes.length > 0) {
+            appState = parsed;
+            if (!appState.routes.some(r => r.id === appState.activeRouteId)) {
+              appState.activeRouteId = appState.routes[0].id;
+            }
+            saveState();
+            renderAll();
+            closeToolsModal();
+            showToast('Respaldo restaurado correctamente', 'success');
+          } else {
+            showToast('El archivo JSON no tiene un formato de respaldo válido', 'error');
+          }
+        } catch (err) {
+          showToast('Error al leer el archivo de respaldo .json', 'error');
+        }
+      };
+      reader.readAsText(file);
+      event.target.value = '';
+    }
+
+    function confirmDeleteRoute() {
+      const route = getActiveRoute();
+      if (!route) return;
+      if (appState.routes.length <= 1) {
+        showToast('Debe existir al menos una ruta en la aplicación', 'info');
+        return;
+      }
+
+      const modal = document.getElementById('confirm-modal');
+      document.getElementById('confirm-title').textContent = '¿Eliminar ruta?';
+      document.getElementById('confirm-message').textContent = `Se eliminará "${route.name}" y sus ${route.meters.length} medidores.`;
+      const btn = document.getElementById('confirm-accept-btn');
+      btn.onclick = () => {
+        appState.routes = appState.routes.filter(r => r.id !== route.id);
+        appState.activeRouteId = appState.routes[0].id;
+        saveState();
+        renderAll();
+        closeConfirmModal();
+        showToast('Ruta eliminada', 'info');
+      };
+      if (modal) modal.classList.remove('hidden');
+    }
+
+    function closeConfirmModal() {
+      const modal = document.getElementById('confirm-modal');
+      if (modal) modal.classList.add('hidden');
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      loadState();
+      renderAll();
+      startLiveGpsWatcher();
+    });
+  </script>
+</body>
+</html>
